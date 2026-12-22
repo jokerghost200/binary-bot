@@ -261,10 +261,10 @@ function render(s) {
 
   const tr = s.trades.slice(-60).reverse();
   $("trades").innerHTML = tr.length ? tr.map(t => {
-    const res = t.resultat === "win" ? '<span class="up">✅ gagné</span>' : t.resultat === "loss" ? '<span class="down">❌ perdu</span>' : "➖ égalité";
+    const res = t.resultat === "win" ? '<span class="up">✅ gagné</span>' : t.resultat === "loss" ? '<span class="down">❌ perdu</span>' : t.resultat === "inconnu" ? "❓ inconnu" : "➖ égalité";
     const p = parseFloat(t.profit);
     return `<tr><td>${esc(t.date)}</td><td>${esc(t.heure)}</td><td>${esc(t.actif)}</td><td><span class="tag ${esc(t.sens)}">${t.sens === "call" ? "▲ CALL" : "▼ PUT"}</span></td>
-      <td class="num">${esc(t.score)}</td><td>${res}</td><td class="num ${p > 0 ? "up" : p < 0 ? "down" : ""}">${signed(p)}</td></tr>`;
+      <td class="num">${esc(t.score)}</td><td>${res}</td><td class="num ${p > 0 ? "up" : p < 0 ? "down" : ""}">${isNaN(p) ? "—" : signed(p)}</td></tr>`;
   }).join("") : `<tr><td colspan="7" class="empty">Aucun trade enregistré pour l'instant.</td></tr>`;
 
   $("perf").innerHTML = s.perf.length ? s.perf.map(p => {
@@ -319,7 +319,7 @@ function drawChart(trades) {
     const t = p.t;
     tip.innerHTML = t
       ? `<div><b>Trade ${p.i}</b> · ${esc(t.date)} ${esc(t.heure)}</div><div>${esc(t.actif)} · ${t.sens === "call" ? "▲ CALL" : "▼ PUT"}</div>
-         <div>${t.resultat === "win" ? "✅ gagné" : t.resultat === "loss" ? "❌ perdu" : "➖ égalité"} ${signed(parseFloat(t.profit))}</div>
+         <div>${t.resultat === "win" ? "✅ gagné" : t.resultat === "loss" ? "❌ perdu" : t.resultat === "inconnu" ? "❓ inconnu" : "➖ égalité"} ${t.profit === "" ? "" : signed(parseFloat(t.profit))}</div>
          <div style="margin-top:4px">Cumul : <b>${signed(p.y)}</b></div>`
       : "<div>Départ : 0</div>";
     tip.style.display = "block";

@@ -62,10 +62,10 @@ class Journal:
                 t = datetime.strptime(f"{r['date']} {r['heure']}", "%Y-%m-%d %H:%M:%S")
             except (KeyError, ValueError):
                 continue
-            if t < since:
+            res = r.get("resultat")
+            if t < since or res not in ("win", "loss", "draw"):
                 continue
             out["trades"] += 1
-            res = r.get("resultat")
             out["wins" if res == "win" else "losses" if res == "loss" else "draws"] += 1
             try:
                 out["pnl"] += float(r.get("profit") or 0)

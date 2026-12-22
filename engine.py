@@ -27,6 +27,7 @@ WARMUP = 30        # bougies chargées au premier passage (minimum utile à la s
 REFRESH = 3        # bougies redemandées ensuite à chaque clôture
 KEEP = 120         # bougies gardées en mémoire par marché
 FETCH_TIMEOUT = 25
+RESULT_RECOVERY = 300   # secondes passées à récupérer un résultat de trade en retard
 
 
 class TradingEngine:
@@ -188,6 +189,47 @@ class TradingEngine:
         self.mg_level += 1
         return (f"🎲 Martingale palier {self.mg_level}/{c.martingale_steps} : "
                 f"prochaine mise <b>{self.next_stake()}</b>")
+
+    async def _wait_result(self, trade_id: str, asset: str, stake: float):
+        """Attend le résultat d'un trade. Si Pocket Option tarde (connexion lente),
+        on ne lâche pas : on interroge l'historique des trades clôturés et on
+        redemande le résultat pendant RESULT_RECOVERY secondes.
+        Retourne (résultat, profit) ou None si vraiment introuvable."""
+        def parse(t):
+            if not t:
+                return None
+            profit = t.get("profit")
+            if profit is None:
+                return None
+            profit = float(profit)
+            result = t.get("result") or ("win" if profit > 0 else "loss" if profit < 0 else "draw")
+            if result == "loss" and profit == 0:
+                profit = -stake
+            return result, profit
+
+        try:
+            res = await self.client.check_win(trade_id, timeout_seconds=self.cfg.expiry + 60)
+            return (res.result or "draw"), (res.profit or 0.0)
+        except Exception as e:
+            log.warning("Résultat %s en retard (%s), récupération en cours…", asset, type(e).__name__)
+        end = time.time() + RESULT_RECOVERY
+        while time.time() < end:
+            client = self.client          # peut avoir changé après une reconnexion
+            try:
+                got = parse(await asyncio.wait_for(client.get_closed_deal(trade_id), 10))
+                if got:
+                    log.info("Résultat %s récupéré dans l'historique", asset)
+                    return got
+            except Exception:
+                pass
+            try:
+                res = await client.check_win(trade_id, timeout_seconds=15)
+                log.info("Résultat %s récupéré", asset)
+                return (res.result or "draw"), (res.profit or 0.0)
+            except Exception:
+                pass
+            await asyncio.sleep(5)
+        return None
 
     @property
     def mode_label(self) -> str:
@@ -408,9 +450,23 @@ class TradingEngine:
                 f"{why}\n"
                 f"📍 Positions {len(self.open_trades)}/{c.max_open_trades}"
             )
-            res = await self.client.check_win(trade_id, timeout_seconds=c.expiry + 60)
-            result = res.result or "draw"
-            profit = res.profit or 0.0
+            got = await self._wait_result(trade_id, asset, stake)
+            if got is None:
+                # Résultat introuvable : noté à part, sans toucher aux stats ni à la martingale
+                log.warning("RÉSULTAT %s introuvable (id=%s) : vérifie l'historique Pocket Option",
+                            asset, trade_id)
+                self.journal.record({
+                    "mode": "demo" if self.demo else "reel", "actif": asset, "sens": direction,
+                    "mise": stake, "payout": payout, "score": an.get("score", ""),
+                    "resultat": "inconnu", "profit": "", "trade_id": trade_id,
+                })
+                await self.notify(
+                    f"❓ <b>Résultat introuvable</b> · {html.escape(asset)}\n"
+                    "<i>Pocket Option n'a pas renvoyé le résultat (connexion lente). "
+                    "Le trade n'est pas compté dans les stats ; vérifie-le dans l'historique "
+                    "Pocket Option.</i>", reply_to=msg_id)
+                return
+            result, profit = got
             self.risk.record(result, profit)
             self.journal.record({
                 "mode": "demo" if self.demo else "reel", "actif": asset, "sens": direction,
@@ -443,7 +499,7 @@ class TradingEngine:
                 self.running = False
                 await self.notify(f"⛔ <b>Trading mis en pause</b>\n{html.escape(self.risk.locked_reason)}")
         except Exception as e:
-            log.exception("Erreur pendant le trade")
+            log.error("Erreur pendant le trade %s : %s", asset, e)
             await self.notify(f"⚠️ <b>Erreur trade {html.escape(asset)}</b> : {html.escape(str(e))}")
         finally:
             self.open_trades.pop(asset, None)
