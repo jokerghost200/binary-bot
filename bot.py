@@ -44,6 +44,7 @@ COMMANDS = [
     ("perf", "📈 Performance (historique CSV)"),
     ("appris", "🧠 Marchés écartés"),
     ("stake", "💵 Changer la mise : /stake 2"),
+    ("martingale", "🎲 Martingale : /martingale on|off"),
     ("asset", "🎯 Actif des trades manuels"),
     ("call", "⬆️ Trade manuel CALL"),
     ("put", "⬇️ Trade manuel PUT"),
@@ -103,6 +104,14 @@ def nav(refresh: str) -> list:
     return [("🔄 Actualiser", refresh), ("⬅️ Menu", "v:menu")]
 
 
+def mg_line(e: TradingEngine) -> str:
+    c = settings
+    if not c.martingale:
+        return "🎲 Martingale : désactivée"
+    return (f"🎲 Martingale ×{c.martingale_factor:g} : palier <b>{e.mg_level}/{c.martingale_steps}</b>"
+            f"  ·  prochaine mise <b>{e.next_stake()}</b>")
+
+
 # ---------------------------------------------------------------- vues
 async def view_menu(e: TradingEngine):
     r, c = e.risk, settings
@@ -120,6 +129,7 @@ async def view_menu(e: TradingEngine):
         f"📊 Aujourd'hui : <b>{r.pnl:+.2f}</b>  ·  {r.trades} trades  ·  {winrate(r.wins, decided)}\n"
         f"📍 Positions : <b>{len(e.open_trades)}/{c.max_open_trades}</b>\n"
         f"🎯 Mise {c.stake}  ·  score ≥ {c.min_score}/7  ·  payout ≥ {c.min_payout}%\n"
+        f"{mg_line(e)}\n"
     )
     if r.locked_reason:
         text += f"🔒 <b>Verrou :</b> {esc(r.locked_reason)}\n"
@@ -354,10 +364,29 @@ async def _manual(update: Update, ctx, direction: str):
     if settings.asset in e.open_trades:
         return await update.message.reply_text(
             f"📍 Une position est déjà ouverte sur <b>{esc(settings.asset)}</b>.")
-    refusal = e.risk.can_trade(settings.stake, sum(e.open_trades.values()), len(e.open_trades))
+    refusal = e.risk.can_trade(e.next_stake(), sum(e.open_trades.values()), len(e.open_trades))
     if refusal:
         return await update.message.reply_text(f"⛔ Refusé : {esc(refusal)}")
     ctx.application.create_task(e.place(direction))
+
+
+async def cmd_martingale(update: Update, ctx):
+    e, c = eng(ctx), settings
+    arg = (ctx.args[0].lower() if ctx.args else "")
+    if arg in ("on", "oui", "1"):
+        c.martingale = True
+    elif arg in ("off", "non", "0"):
+        c.martingale, e.mg_level = False, 0
+    elif arg == "reset":
+        e.mg_level = 0
+    seq = [min(round(c.stake * c.martingale_factor ** i, 2), c.max_stake)
+           for i in range(c.martingale_steps + 1)]
+    await update.message.reply_text(
+        f"{mg_line(e)}\n"
+        f"Suite des mises : {' → '.join(f'{x:g}' for x in seq)} (max {c.max_stake:g})\n"
+        f"Risque d'une série perdue : <b>{sum(seq):g}</b>\n\n"
+        "<code>/martingale on</code> · <code>/martingale off</code> · "
+        "<code>/martingale reset</code> (retour à la mise de base)")
 
 
 async def cmd_call(update: Update, ctx):
@@ -429,7 +458,7 @@ def main() -> None:
         "start": cmd_menu, "menu": cmd_menu, "help": cmd_help, "go": cmd_go, "stop": cmd_stop,
         "status": cmd_status, "stats": cmd_stats, "stake": cmd_stake,
         "asset": cmd_asset, "marches": cmd_marches, "positions": cmd_positions,
-        "perf": cmd_perf, "appris": cmd_appris, "call": cmd_call, "put": cmd_put, "reset": cmd_reset,
+        "perf": cmd_perf, "appris": cmd_appris, "martingale": cmd_martingale, "call": cmd_call, "put": cmd_put, "reset": cmd_reset,
     }.items():
         app.add_handler(CommandHandler(name, fn, filters=ADMIN))
     app.add_handler(CallbackQueryHandler(on_button))

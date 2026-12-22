@@ -66,6 +66,7 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 | `/status` | mode, solde, actif, indicateurs |
 | `/stats` | trades, taux de réussite, P&L du jour |
 | `/stake 2` | changer la mise (≤ MAX_STAKE) |
+| `/martingale on\|off\|reset` | martingale : mise ×2 après une perte (3 paliers max) |
 | `/marches` | marchés scannés (payout ≥ 92 %) avec RSI, Bollinger, score |
 | `/positions` | positions ouvertes |
 | `/perf` | résultats par marché, par heure et par score (depuis `trades.csv`) |
@@ -76,7 +77,7 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 
 ## Protections intégrées
 
-- Mise plafonnée (`MAX_STAKE`).
+- Mise plafonnée (`MAX_STAKE`), y compris en martingale (`MARTINGALE`, `MARTINGALE_FACTOR`, `MARTINGALE_STEPS`).
 - Arrêt automatique dès que la perte du jour atteint `MAX_DAILY_LOSS` (verrou jusqu'au lendemain).
 - Pause après `MAX_CONSECUTIVE_LOSSES` pertes d'affilée.
 - `MAX_TRADES_PER_DAY` trades au maximum par jour.

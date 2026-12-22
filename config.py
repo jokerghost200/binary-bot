@@ -40,6 +40,11 @@ class Settings:
     max_daily_loss: float = float(os.getenv("MAX_DAILY_LOSS", "10"))
     max_trades_per_day: int = int(os.getenv("MAX_TRADES_PER_DAY", "30"))
     max_consecutive_losses: int = int(os.getenv("MAX_CONSECUTIVE_LOSSES", "4"))
+    # Martingale : après une perte, la mise suivante est multipliée par MARTINGALE_FACTOR,
+    # sur MARTINGALE_STEPS paliers au plus, puis retour à la mise de base (jamais > MAX_STAKE).
+    martingale: bool = _bool("MARTINGALE", False)
+    martingale_factor: float = float(os.getenv("MARTINGALE_FACTOR", "2"))
+    martingale_steps: int = int(os.getenv("MARTINGALE_STEPS", "3"))
     max_open_trades: int = int(os.getenv("MAX_OPEN_TRADES", "3"))   # positions simultanées
     min_score: int = int(os.getenv("MIN_SCORE", "4"))               # confluence minimum (sur 7)
     learn_min_trades: int = int(os.getenv("LEARN_MIN_TRADES", "15"))
