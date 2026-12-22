@@ -60,6 +60,45 @@ class Journal:
                 pass
         return {k: (v[0], v[1], v[2]) for k, v in d.items()}
 
+    # ---------- bilans par date ----------
+    @staticmethod
+    def _tally(rows) -> Dict[str, float]:
+        out = {"pnl": 0.0, "trades": 0, "wins": 0, "losses": 0, "draws": 0, "unknown": 0}
+        for r in rows:
+            res = r.get("resultat")
+            if res not in ("win", "loss", "draw"):
+                out["unknown"] += 1
+                continue
+            out["trades"] += 1
+            out["wins" if res == "win" else "losses" if res == "loss" else "draws"] += 1
+            try:
+                out["pnl"] += float(r.get("profit") or 0)
+            except ValueError:
+                pass
+        out["pnl"] = round(out["pnl"], 2)
+        return out
+
+    def rows_on(self, day: str) -> List[Dict]:
+        """Trades d'une date (AAAA-MM-JJ)."""
+        return [r for r in self.rows if r.get("date") == day]
+
+    def day_stats(self, day: str) -> Dict[str, float]:
+        """Bilan d'une journée calendaire : rien d'un autre jour n'y est compté."""
+        return self._tally(self.rows_on(day))
+
+    def days(self) -> List[Dict]:
+        """Bilan de chaque journée qui a des trades, la plus récente d'abord."""
+        dates = sorted({r.get("date") for r in self.rows if r.get("date")}, reverse=True)
+        return [{"date": d, **self.day_stats(d)} for d in dates]
+
+    def stats_by_on(self, key: str, day: str) -> Dict[str, tuple]:
+        """Comme stats_by, limité à une date."""
+        saved, self.rows = self.rows, self.rows_on(day)
+        try:
+            return self.stats_by(key)
+        finally:
+            self.rows = saved
+
     def last_hours(self, hours: int = 24) -> Dict[str, float]:
         """Bilan glissant des `hours` dernières heures (ne repart pas à zéro à minuit)."""
         since = datetime.now() - timedelta(hours=hours)

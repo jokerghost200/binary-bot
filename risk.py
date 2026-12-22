@@ -44,6 +44,20 @@ class RiskManager:
             return f"{self.consecutive_losses} pertes consécutives"
         return None
 
+    def restore(self, rows) -> None:
+        """Recharge les compteurs du jour depuis le journal (après un redémarrage du bot),
+        pour que les limites journalières restent justes."""
+        self._roll_day()
+        today = self.day.isoformat()
+        for r in rows:
+            if r.get("date") != today or r.get("resultat") not in ("win", "loss", "draw"):
+                continue
+            try:
+                profit = float(r.get("profit") or 0)
+            except ValueError:
+                profit = 0.0
+            self.record(r["resultat"], profit)
+
     def record(self, result: str, profit: float) -> None:
         self._roll_day()
         self.trades += 1

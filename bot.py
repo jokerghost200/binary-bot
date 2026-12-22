@@ -8,7 +8,7 @@ import html
 import logging
 import os
 import webbrowser
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from telegram import (BotCommand, InlineKeyboardButton as Btn, InlineKeyboardMarkup,
@@ -42,6 +42,8 @@ COMMANDS = [
     ("marches", "🌍 Marchés suivis et analyse"),
     ("positions", "📍 Positions ouvertes"),
     ("perf", "📈 Performance (historique CSV)"),
+    ("jour", "📅 Gains/pertes d'une date : /jour 22/12"),
+    ("historique", "🗓 Bilan jour par jour"),
     ("appris", "🧠 Marchés et heures écartés"),
     ("stake", "💵 Changer la mise : /stake 2"),
     ("martingale", "🎲 Martingale : /martingale on|off"),
@@ -120,14 +122,14 @@ async def view_menu(e: TradingEngine):
         bal = f"{await e.balance():,.2f}".replace(",", " ")
     except Exception:
         bal = "?"
-    h = e.journal.last_hours(24)
+    h = e.journal.day_stats(date.today().isoformat())
     decided = h["wins"] + h["losses"]
     state = "🟢 <b>ACTIF</b>" if e.running else "⚪️ <b>ARRÊTÉ</b>"
     text = (
         f"🤖 <b>Bot Algo Trading</b>   {e.mode_label}\n{SEP}\n"
         f"Trading auto : {state}\n"
         f"💰 Solde : <b>{bal}</b>\n"
-        f"📊 24 h : <b>{h['pnl']:+.2f}</b>  ·  {h['trades']} trades  ·  {winrate(h['wins'], decided)}\n"
+        f"📊 Aujourd'hui : <b>{h['pnl']:+.2f}</b>  ·  {h['trades']} trades  ·  {winrate(h['wins'], decided)}\n"
         f"📍 Positions : <b>{len(e.open_trades)}/{c.max_open_trades}</b>\n"
         f"🎯 Mise {c.stake}  ·  score ≥ {c.min_score}/7  ·  payout ≥ {c.min_payout}%\n"
         f"{mg_line(e)}\n"
@@ -140,7 +142,8 @@ async def view_menu(e: TradingEngine):
         [toggle, ("🔄 Actualiser", "v:menu")],
         [("📊 Stats", "v:stats"), ("🌍 Marchés", "v:marches")],
         [("📍 Positions", "v:positions"), ("📈 Perf", "v:perf")],
-        [("🧠 Appris", "v:appris"), ("❓ Aide", "v:help")],
+        [("📅 Par date", "v:historique"), ("🧠 Appris", "v:appris")],
+        [("❓ Aide", "v:help")],
     ]
     if r.locked_reason and "journalière" not in r.locked_reason:
         rows.insert(1, [("🔓 Lever le verrou", "a:reset")])
@@ -150,18 +153,12 @@ async def view_menu(e: TradingEngine):
 async def view_stats(e: TradingEngine):
     r, c = e.risk, settings
     r._roll_day()
-    h = e.journal.last_hours(24)
     decided = r.wins + r.losses
     loss_used = max(0.0, -r.pnl)
     text = (
-        f"📊 <b>Dernières 24 heures</b>\n{SEP}\n"
-        f"Trades : <b>{h['trades']}</b>   ✅ {h['wins']}   ❌ {h['losses']}   ➖ {h['draws']}\n"
-        f"Réussite : <b>{winrate(h['wins'], h['wins'] + h['losses'])}</b>  "
-        f"<i>(rentable au-delà de ~52 %)</i>\n"
-        f"P&amp;L : <b>{h['pnl']:+.2f}</b>\n\n"
-        f"📅 <b>Aujourd'hui ({r.day:%d/%m})</b> — sert aux limites, repart à zéro à minuit\n"
+        f"📊 <b>Aujourd'hui — {r.day:%d/%m/%Y}</b>\n{SEP}\n"
         f"Trades : <b>{r.trades}</b>   ✅ {r.wins}   ❌ {r.losses}   ➖ {r.draws}\n"
-        f"Réussite : {winrate(r.wins, decided)}\n"
+        f"Réussite : <b>{winrate(r.wins, decided)}</b>  <i>(rentable au-delà de ~52 %)</i>\n"
         f"P&amp;L du jour : <b>{r.pnl:+.2f}</b>\n\n"
         f"<b>Limites</b>\n"
         f"Trades  {bar(r.trades, c.max_trades_per_day)}  {r.trades}/{c.max_trades_per_day}\n"
@@ -170,7 +167,7 @@ async def view_stats(e: TradingEngine):
         f"{r.consecutive_losses}/{c.max_consecutive_losses} pertes d'affilée\n\n"
         f"🔒 Verrou : {esc(r.locked_reason) if r.locked_reason else 'aucun'}"
     )
-    return text, kb(nav("v:stats"))
+    return text, kb([("📅 Autres dates", "v:historique")], nav("v:stats"))
 
 
 async def view_marches(e: TradingEngine):
@@ -260,9 +257,84 @@ async def view_help(e: TradingEngine):
     return text, kb([("⬅️ Menu", "v:menu")])
 
 
+def parse_day(txt: str) -> Optional[str]:
+    """'22/12', '22/12/2026', '2026-12-22', 'hier', 'aujourd'hui' -> 'AAAA-MM-JJ'."""
+    t = (txt or "").strip().lower()
+    today = date.today()
+    if t in ("", "aujourd'hui", "aujourdhui", "auj"):
+        return today.isoformat()
+    if t == "hier":
+        return (today - timedelta(days=1)).isoformat()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y"):
+        try:
+            return datetime.strptime(t, fmt).date().isoformat()
+        except ValueError:
+            pass
+    try:
+        d = datetime.strptime(t, "%d/%m").date().replace(year=today.year)
+        return (d.replace(year=today.year - 1) if d > today else d).isoformat()
+    except ValueError:
+        return None
+
+
+def fr(day: str) -> str:
+    return datetime.strptime(day, "%Y-%m-%d").strftime("%d/%m/%Y")
+
+
+async def view_day(e: TradingEngine, day: str):
+    """Gains et pertes d'UNE date, et d'elle seule."""
+    j = e.journal
+    st = j.day_stats(day)
+    rows = j.rows_on(day)
+    d = datetime.strptime(day, "%Y-%m-%d").date()
+    title = "aujourd'hui" if d == date.today() else "hier" if d == date.today() - timedelta(days=1) else ""
+    text = f"📅 <b>{fr(day)}</b>{f' ({title})' if title else ''}\n{SEP}\n"
+    if not rows:
+        text += "<i>Aucun trade ce jour-là.</i>"
+    else:
+        unk = f"   ❓ {st['unknown']}" if st["unknown"] else ""
+        text += (f"P&amp;L : <b>{st['pnl']:+.2f}</b>\n"
+                 f"Trades : <b>{st['trades']}</b>   ✅ {st['wins']}   ❌ {st['losses']}   ➖ {st['draws']}"
+                 f"{unk}\n"
+                 f"Réussite : <b>{winrate(st['wins'], st['wins'] + st['losses'])}</b>\n")
+        lines = []
+        for r in rows[-25:]:
+            res = {"win": "✅", "loss": "❌", "draw": "➖"}.get(r.get("resultat"), "❓")
+            sens = "⬆" if r.get("sens") == "call" else "⬇"
+            try:
+                p = f"{float(r.get('profit')):+.2f}"
+            except (TypeError, ValueError):
+                p = "  —"
+            lines.append(f"{r.get('heure', '')[:5]} {short(r.get('actif', ''))[:11]:<11}{sens} {res} {p:>6}")
+        more = f"\n<i>(les 25 derniers sur {len(rows)})</i>" if len(rows) > 25 else ""
+        text += f"<pre>{esc(chr(10).join(lines))}</pre>{more}"
+    prev_d = (d - timedelta(days=1)).isoformat()
+    next_d = (d + timedelta(days=1)).isoformat()
+    row = [("◀ " + fr(prev_d)[:5], "d:" + prev_d)]
+    if d < date.today():
+        row.append((fr(next_d)[:5] + " ▶", "d:" + next_d))
+    return text, kb(row, [("🗓 Historique", "v:historique"), ("⬅️ Menu", "v:menu")])
+
+
+async def view_historique(e: TradingEngine):
+    days = e.journal.days()[:14]
+    if not days:
+        return "🗓 <b>Aucun trade enregistré.</b>", kb([("⬅️ Menu", "v:menu")])
+    lines = [f"{'Date':<6}{'nb':>4} {'réus.':>5} {'P&L':>7}"]
+    for d in days:
+        lines.append(f"{fr(d['date'])[:5]:<6}{d['trades']:>4} {winrate(d['wins'], d['wins'] + d['losses']):>5} "
+                     f"{d['pnl']:>+7.2f}")
+    text = (f"🗓 <b>Bilan jour par jour</b>\n<pre>{esc(chr(10).join(lines))}</pre>\n"
+            "<i>Touche une date pour voir ses trades, ou tape /jour 22/12</i>")
+    btns = [(fr(d["date"])[:5], "d:" + d["date"]) for d in days]
+    rows = [btns[i:i + 4] for i in range(0, len(btns), 4)]
+    return text, kb(*rows, [("⬅️ Menu", "v:menu")])
+
+
 VIEWS = {
     "menu": view_menu, "stats": view_stats, "marches": view_marches,
     "positions": view_positions, "perf": view_perf, "appris": view_appris, "help": view_help,
+    "historique": view_historique,
 }
 
 
@@ -287,6 +359,17 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     e = eng(ctx)
     kind, _, name = (q.data or "").partition(":")
     toast = None
+    if kind == "d":
+        if not parse_day(name):
+            return await q.answer()
+        await q.answer()
+        text, markup = await view_day(e, parse_day(name))
+        try:
+            await q.edit_message_text(text, reply_markup=markup)
+        except BadRequest as err:
+            if "not modified" not in str(err):
+                raise
+        return
     if kind == "a":
         if name == "go":
             refusal = do_go(e)
@@ -353,6 +436,20 @@ async def cmd_perf(update: Update, ctx):
 
 async def cmd_appris(update: Update, ctx):
     await send_view(update, ctx, "appris")
+
+
+async def cmd_jour(update: Update, ctx):
+    day = parse_day(" ".join(ctx.args))
+    if not day:
+        return await update.message.reply_text(
+            "📅 Usage : <code>/jour 22/12</code> · <code>/jour 22/12/2026</code> · "
+            "<code>/jour hier</code> · <code>/jour</code> (aujourd'hui)")
+    text, markup = await view_day(eng(ctx), day)
+    await update.message.reply_text(text, reply_markup=markup)
+
+
+async def cmd_historique(update: Update, ctx):
+    await send_view(update, ctx, "historique")
 
 
 async def cmd_stake(update: Update, ctx):
@@ -474,7 +571,8 @@ def main() -> None:
         "start": cmd_menu, "menu": cmd_menu, "help": cmd_help, "go": cmd_go, "stop": cmd_stop,
         "status": cmd_status, "stats": cmd_stats, "stake": cmd_stake,
         "asset": cmd_asset, "marches": cmd_marches, "positions": cmd_positions,
-        "perf": cmd_perf, "appris": cmd_appris, "martingale": cmd_martingale, "call": cmd_call, "put": cmd_put, "reset": cmd_reset,
+        "perf": cmd_perf, "appris": cmd_appris, "martingale": cmd_martingale,
+        "jour": cmd_jour, "historique": cmd_historique, "call": cmd_call, "put": cmd_put, "reset": cmd_reset,
     }.items():
         app.add_handler(CommandHandler(name, fn, filters=ADMIN))
     app.add_handler(CallbackQueryHandler(on_button))

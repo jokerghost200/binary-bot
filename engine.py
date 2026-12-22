@@ -36,6 +36,7 @@ class TradingEngine:
         self.notify = notify
         self.risk = RiskManager(cfg)
         self.journal = Journal(cfg)
+        self.risk.restore(self.journal.rows)            # compteurs du jour conservés au redémarrage
         self.client: Optional[PocketOptionAsync] = None
         self.running = False                           # trading auto actif ?
         self.demo = True

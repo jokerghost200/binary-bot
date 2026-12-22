@@ -65,6 +65,8 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 | `/go` / `/stop` | démarrer / arrêter le trading auto |
 | `/status` | mode, solde, actif, indicateurs |
 | `/stats` | trades, taux de réussite, P&L du jour |
+| `/jour 22/12` | gains et pertes d'une date précise (`/jour hier`, `/jour 22/12/2026`) |
+| `/historique` | bilan jour par jour |
 | `/stake 2` | changer la mise (≤ MAX_STAKE) |
 | `/martingale on\|off\|reset` | martingale : mise ×2 après une perte (3 paliers max) |
 | `/marches` | marchés scannés (payout ≥ 92 %) avec RSI, Bollinger, score |

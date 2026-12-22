@@ -84,6 +84,12 @@
   .warnbox.crit { background: #2a0f0f; border-color: #5a1d1e; }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
   dt { color: var(--text-secondary); } dd { margin: 0; text-align: right; }
+  .datebar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px;
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
+  .datebar input[type=date] { font: inherit; color: var(--text-primary); background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; color-scheme: dark; }
+  .datebar a { color: var(--series-1); }
+  tr.pick { cursor: pointer; } tr.sel td { background: #1d2733; }
 </style>
 </head>
 <body>
@@ -101,10 +107,20 @@
 
   <div class="warnbox" id="lockBox"></div>
 
+  <div class="datebar">
+    <span>📅 Journée affichée :</span>
+    <button id="dPrev" title="Jour précédent">◀</button>
+    <input type="date" id="dPick">
+    <button id="dNext" title="Jour suivant">▶</button>
+    <button id="dToday">Aujourd'hui</button>
+    <span class="spacer"></span>
+    <span class="sub">Lien direct : <a id="dLink" href="#">—</a></span>
+  </div>
+
   <section class="grid kpis">
     <div class="card"><div class="label">Solde</div><div class="value" id="kBal">—</div><div class="sub" id="kMode">—</div></div>
-    <div class="card"><div class="label">P&amp;L 24 h</div><div class="value" id="kPnl">—</div><div class="sub" id="kPnlSub">—</div></div>
-    <div class="card"><div class="label">Réussite 24 h</div><div class="value" id="kWr">—</div>
+    <div class="card"><div class="label" id="lPnl">P&amp;L du jour</div><div class="value" id="kPnl">—</div><div class="sub" id="kPnlSub">—</div></div>
+    <div class="card"><div class="label" id="lWr">Réussite du jour</div><div class="value" id="kWr">—</div>
       <div class="sub" id="kWrSub">seuil de rentabilité —</div>
       <div class="meter" id="mWr"><i></i><b title="seuil de rentabilité"></b></div></div>
     <div class="card"><div class="label">Trades du jour (limite)</div><div class="value" id="kTr">—</div>
@@ -117,7 +133,7 @@
 
   <section class="grid two">
     <div class="card">
-      <h2>P&amp;L cumulé — tous les trades enregistrés</h2>
+      <h2 id="lChart">P&amp;L cumulé de la journée</h2>
       <div class="chart" id="chart"><div class="tip" id="tip"></div></div>
     </div>
     <div class="card">
@@ -145,7 +161,7 @@
 
   <section class="grid half">
     <div class="card">
-      <h2>Derniers trades</h2>
+      <h2 id="lTrades">Trades de la journée</h2>
       <div class="scroll">
         <table>
           <thead><tr><th>Date</th><th>Heure</th><th>Marché</th><th>Sens</th><th class="num">Score</th><th>Résultat</th><th class="num">Profit</th></tr></thead>
@@ -154,13 +170,23 @@
       </div>
     </div>
     <div class="card">
-      <h2>Performance par marché <span class="sub">(apprentissage)</span></h2>
+      <h2 id="lPerf">Performance par marché — journée</h2>
       <div class="scroll">
         <table>
           <thead><tr><th>Marché</th><th class="num">Trades</th><th class="num">Réussite</th><th class="num">P&amp;L</th></tr></thead>
           <tbody id="perf"></tbody>
         </table>
       </div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-bottom:14px">
+    <h2>Historique par jour <span class="sub">(clique sur une date pour l'afficher)</span></h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Date</th><th class="num">Trades</th><th class="num">Gagnés</th><th class="num">Perdus</th><th class="num">Réussite</th><th class="num">P&amp;L</th></tr></thead>
+        <tbody id="days"></tbody>
+      </table>
     </div>
   </section>
 
@@ -175,6 +201,18 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const fmt = (v, d = 2) => v == null || isNaN(v) ? "—" : Number(v).toLocaleString("fr-FR", {minimumFractionDigits: d, maximumFractionDigits: d});
 const signed = v => (v > 0 ? "+" : "") + fmt(v);
 let S = null;
+const iso = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const frDate = s => { const [y, m, d] = s.split("-"); return `${d}/${m}/${y}`; };
+let DAY = new URLSearchParams(location.search).get("date") || iso(new Date());
+function setDay(d) {
+  DAY = d;
+  const url = location.pathname + "?date=" + d;
+  history.replaceState(null, "", url);
+  $("dPick").value = d;
+  $("dLink").href = url; $("dLink").textContent = location.origin + url;
+  refresh();
+}
+function shift(n) { const d = new Date(DAY + "T12:00:00"); d.setDate(d.getDate() + n); setDay(iso(d)); }
 
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.style.display = "block";
@@ -190,6 +228,10 @@ $("btnGo").onclick = () => act("go");
 $("btnStop").onclick = () => act("stop");
 $("btnReset").onclick = () => act("reset");
 $("btnStake").onclick = () => act("stake", {stake: $("stake").value});
+$("dPick").onchange = () => $("dPick").value && setDay($("dPick").value);
+$("dPrev").onclick = () => shift(-1);
+$("dNext").onclick = () => shift(1);
+$("dToday").onclick = () => setDay(iso(new Date()));
 
 function meter(id, frac, cls, mark) {
   const m = $(id); m.className = "meter" + (cls ? " " + cls : "");
@@ -214,7 +256,13 @@ function render(s) {
 
   $("kBal").textContent = fmt(s.balance);
   $("kMode").textContent = demo ? "compte démo (argent fictif)" : "compte réel";
-  const h = s.last24;   // bilan glissant des dernières 24 heures
+  const h = s.sel;      // bilan de la date choisie uniquement
+  const isToday = s.date === s.today, lbl = isToday ? "du jour" : "du " + frDate(s.date);
+  $("lPnl").textContent = "P&L " + lbl; $("lWr").textContent = "Réussite " + lbl;
+  $("lChart").textContent = "P&L cumulé — " + (isToday ? "aujourd'hui" : frDate(s.date));
+  $("lTrades").textContent = "Trades — " + (isToday ? "aujourd'hui" : frDate(s.date)) + ` (${s.trades.length})`;
+  $("lPerf").textContent = "Performance par marché — " + (isToday ? "aujourd'hui" : frDate(s.date));
+  $("dNext").disabled = s.date >= s.today;
   const pnl = $("kPnl"); pnl.textContent = (h.pnl > 0 ? "▲ " : h.pnl < 0 ? "▼ " : "") + signed(h.pnl);
   pnl.className = "value " + (h.pnl > 0 ? "up" : h.pnl < 0 ? "down" : "");
   $("kPnlSub").textContent = `${h.wins} gagnés · ${h.losses} perdus · ${h.draws} égalités`;
@@ -260,19 +308,28 @@ function render(s) {
       <td class="num">${m.bb == null ? "—" : fmt(m.bb, 2)}</td><td>${tr}</td><td class="num">${m.score ?? "—"}</td><td>${sig}</td><td class="sub">${st}</td></tr>`;
   }).join("") : `<tr><td colspan="8" class="empty">En attente du premier scan (prochaine bougie)…</td></tr>`;
 
-  const tr = s.trades.slice(-60).reverse();
+  const tr = s.trades.slice().reverse();
   $("trades").innerHTML = tr.length ? tr.map(t => {
     const res = t.resultat === "win" ? '<span class="up">✅ gagné</span>' : t.resultat === "loss" ? '<span class="down">❌ perdu</span>' : t.resultat === "inconnu" ? "❓ inconnu" : "➖ égalité";
     const p = parseFloat(t.profit);
     return `<tr><td>${esc(t.date)}</td><td>${esc(t.heure)}</td><td>${esc(t.actif)}</td><td><span class="tag ${esc(t.sens)}">${t.sens === "call" ? "▲ CALL" : "▼ PUT"}</span></td>
       <td class="num">${esc(t.score)}</td><td>${res}</td><td class="num ${p > 0 ? "up" : p < 0 ? "down" : ""}">${isNaN(p) ? "—" : signed(p)}</td></tr>`;
-  }).join("") : `<tr><td colspan="7" class="empty">Aucun trade enregistré pour l'instant.</td></tr>`;
+  }).join("") : `<tr><td colspan="7" class="empty">Aucun trade ce jour-là.</td></tr>`;
+
+  $("days").innerHTML = s.days.length ? s.days.map(d => {
+    const n = d.wins + d.losses, w = n ? 100 * d.wins / n : null;
+    return `<tr class="pick ${d.date === s.date ? "sel" : ""}" data-d="${esc(d.date)}"><td>${frDate(d.date)}</td><td class="num">${d.trades}</td>
+      <td class="num">${d.wins}</td><td class="num">${d.losses}</td>
+      <td class="num ${w == null ? "" : w >= be ? "up" : "down"}">${w == null ? "—" : fmt(w, 1) + " %"}</td>
+      <td class="num ${d.pnl > 0 ? "up" : d.pnl < 0 ? "down" : ""}">${signed(d.pnl)}</td></tr>`;
+  }).join("") : `<tr><td colspan="6" class="empty">Aucun trade enregistré.</td></tr>`;
+  document.querySelectorAll("#days tr.pick").forEach(r => r.onclick = () => setDay(r.dataset.d));
 
   $("perf").innerHTML = s.perf.length ? s.perf.map(p => {
     const w = p.n ? 100 * p.wins / p.n : null;
     return `<tr><td>${esc(p.asset)}</td><td class="num">${p.n}</td><td class="num ${w == null ? "" : w >= be ? "up" : "down"}">${w == null ? "—" : fmt(w, 1) + " %"}</td>
       <td class="num ${p.pnl > 0 ? "up" : p.pnl < 0 ? "down" : ""}">${signed(p.pnl)}</td></tr>`;
-  }).join("") : `<tr><td colspan="4" class="empty">Pas encore de données.</td></tr>`;
+  }).join("") : `<tr><td colspan="4" class="empty">Aucun trade ce jour-là.</td></tr>`;
 
   $("footer").textContent = "Dernier scan : " + s.last_info + " · mis à jour " + new Date().toLocaleTimeString("fr-FR");
   drawChart(s.trades);
@@ -284,7 +341,7 @@ function drawChart(trades) {
   const box = $("chart"), W = box.clientWidth, H = box.clientHeight;
   const pad = {l: 52, r: 14, t: 12, b: 26};
   box.querySelectorAll("svg, .empty").forEach(n => n.remove());
-  if (!trades.length) { box.insertAdjacentHTML("afterbegin", '<div class="empty">Le graphique apparaîtra après le premier trade.</div>'); pts = []; return; }
+  if (!trades.length) { box.insertAdjacentHTML("afterbegin", '<div class="empty">Aucun trade ce jour-là.</div>'); pts = []; return; }
   let c = 0;
   pts = [{i: 0, y: 0, t: null}].concat(trades.map((t, k) => ({i: k + 1, y: (c += parseFloat(t.profit) || 0), t})));
   const ys = pts.map(p => p.y), lo = Math.min(0, ...ys), hi = Math.max(0, ...ys), span = (hi - lo) || 1;
@@ -301,8 +358,8 @@ function drawChart(trades) {
   box.insertAdjacentHTML("afterbegin", `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="P&L cumulé : ${signed(last.y)} après ${pts.length - 1} trades">
     ${grid.join("")}
     <line x1="${pad.l}" x2="${W - pad.r}" y1="${y(0)}" y2="${y(0)}" stroke="var(--text-secondary)" stroke-width="1" stroke-dasharray="3 3"/>
-    <text x="${pad.l}" y="${H - 6}" font-size="11" fill="var(--text-secondary)">trade 1</text>
-    <text x="${W - pad.r}" y="${H - 6}" text-anchor="end" font-size="11" fill="var(--text-secondary)">trade ${pts.length - 1}</text>
+    <text x="${pad.l}" y="${H - 6}" font-size="11" fill="var(--text-secondary)">${esc(trades[0].heure.slice(0, 5))}</text>
+    <text x="${W - pad.r}" y="${H - 6}" text-anchor="end" font-size="11" fill="var(--text-secondary)">${esc(trades[trades.length - 1].heure.slice(0, 5))}</text>
     <path d="${d}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
     <circle cx="${x(last.i)}" cy="${y(last.y)}" r="4" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="2"/>
     <line id="xh" y1="${pad.t}" y2="${H - pad.b}" stroke="var(--text-secondary)" stroke-width="1" visibility="hidden"/>
@@ -337,14 +394,14 @@ function drawChart(trades) {
 
 async function refresh() {
   try {
-    const r = await fetch("/api/state", {cache: "no-store"});
+    const r = await fetch("/api/state?date=" + encodeURIComponent(DAY), {cache: "no-store"});
     render(await r.json());
   } catch (e) {
     $("connDot").className = "dot critical"; $("conn").textContent = "Bot injoignable (arrêté ?)";
   }
 }
 window.addEventListener("resize", () => S && drawChart(S.trades));
-refresh(); setInterval(refresh, 2000);
+setDay(DAY); setInterval(refresh, 2000);
 </script>
 </body>
 </html>

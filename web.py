@@ -9,6 +9,7 @@ import logging
 import os
 import secrets
 import time
+from datetime import date as _date, datetime
 
 from aiohttp import web
 
@@ -55,9 +56,15 @@ class Dashboard:
                 "signal": an.get("direction"), "blocked": a in blocked,
                 "open": a in e.open_trades,
             })
-        rows = e.journal.rows
+        j = e.journal
+        today = _date.today().isoformat()
+        day = req.query.get("date") or today
+        try:
+            day = datetime.strptime(day, "%Y-%m-%d").date().isoformat()
+        except ValueError:
+            day = today
         perf = [{"asset": k, "wins": w, "n": n, "pnl": round(p, 2)}
-                for k, (w, n, p) in sorted(e.journal.stats_by("actif").items(), key=lambda x: -x[1][1])]
+                for k, (w, n, p) in sorted(j.stats_by_on("actif", day).items(), key=lambda x: -x[1][1])]
         return web.json_response({
             "mode": "demo" if e.demo else "reel",
             "running": e.running,
@@ -67,14 +74,16 @@ class Dashboard:
             "day": {"pnl": round(r.pnl, 2), "trades": r.trades, "wins": r.wins,
                     "losses": r.losses, "draws": r.draws,
                     "consec": r.consecutive_losses, "locked": r.locked_reason},
-            "last24": e.journal.last_hours(24),
+            "date": day, "today": today,
+            "sel": j.day_stats(day),          # bilan de la date choisie, et d'elle seule
+            "days": j.days(),                 # historique : une ligne par jour
             "limits": {"max_trades": s.max_trades_per_day, "max_loss": s.max_daily_loss,
                        "max_consec": s.max_consecutive_losses, "max_open": s.max_open_trades,
                        "stake": s.stake, "max_stake": s.max_stake, "min_payout": s.min_payout,
                        "min_score": s.min_score, "expiry": s.expiry, "timeframe": s.timeframe},
             "open": [{"asset": a, "stake": m} for a, m in e.open_trades.items()],
             "markets": markets,
-            "trades": rows[-300:],
+            "trades": j.rows_on(day),
             "perf": perf,
             "server_time": time.time(),
         })
