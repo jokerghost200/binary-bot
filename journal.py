@@ -7,7 +7,7 @@ LEARN_MIN_WINRATE % est mis de côté (le bot ne le trade plus).
 import csv
 import os
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, List
 
 FIELDS = [
@@ -52,6 +52,27 @@ class Journal:
             except ValueError:
                 pass
         return {k: (v[0], v[1], v[2]) for k, v in d.items()}
+
+    def last_hours(self, hours: int = 24) -> Dict[str, float]:
+        """Bilan glissant des `hours` dernières heures (ne repart pas à zéro à minuit)."""
+        since = datetime.now() - timedelta(hours=hours)
+        out = {"pnl": 0.0, "trades": 0, "wins": 0, "losses": 0, "draws": 0}
+        for r in self.rows:
+            try:
+                t = datetime.strptime(f"{r['date']} {r['heure']}", "%Y-%m-%d %H:%M:%S")
+            except (KeyError, ValueError):
+                continue
+            if t < since:
+                continue
+            out["trades"] += 1
+            res = r.get("resultat")
+            out["wins" if res == "win" else "losses" if res == "loss" else "draws"] += 1
+            try:
+                out["pnl"] += float(r.get("profit") or 0)
+            except ValueError:
+                pass
+        out["pnl"] = round(out["pnl"], 2)
+        return out
 
     def blocked_assets(self) -> Dict[str, float]:
         """Marchés écartés par l'apprentissage : actif -> taux de réussite %."""

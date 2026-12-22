@@ -103,11 +103,11 @@
 
   <section class="grid kpis">
     <div class="card"><div class="label">Solde</div><div class="value" id="kBal">—</div><div class="sub" id="kMode">—</div></div>
-    <div class="card"><div class="label">P&amp;L du jour</div><div class="value" id="kPnl">—</div><div class="sub" id="kPnlSub">—</div></div>
-    <div class="card"><div class="label">Réussite du jour</div><div class="value" id="kWr">—</div>
+    <div class="card"><div class="label">P&amp;L 24 h</div><div class="value" id="kPnl">—</div><div class="sub" id="kPnlSub">—</div></div>
+    <div class="card"><div class="label">Réussite 24 h</div><div class="value" id="kWr">—</div>
       <div class="sub" id="kWrSub">seuil de rentabilité —</div>
       <div class="meter" id="mWr"><i></i><b title="seuil de rentabilité"></b></div></div>
-    <div class="card"><div class="label">Trades du jour</div><div class="value" id="kTr">—</div>
+    <div class="card"><div class="label">Trades du jour (limite)</div><div class="value" id="kTr">—</div>
       <div class="sub" id="kTrSub">—</div><div class="meter" id="mTr"><i></i></div></div>
     <div class="card"><div class="label">Perte max du jour</div><div class="value" id="kLoss">—</div>
       <div class="sub" id="kLossSub">—</div><div class="meter" id="mLoss"><i></i></div></div>
@@ -214,12 +214,13 @@ function render(s) {
 
   $("kBal").textContent = fmt(s.balance);
   $("kMode").textContent = demo ? "compte démo (argent fictif)" : "compte réel";
-  const pnl = $("kPnl"); pnl.textContent = (d.pnl > 0 ? "▲ " : d.pnl < 0 ? "▼ " : "") + signed(d.pnl);
-  pnl.className = "value " + (d.pnl > 0 ? "up" : d.pnl < 0 ? "down" : "");
-  $("kPnlSub").textContent = `${d.wins} gagnés · ${d.losses} perdus · ${d.draws} égalités`;
+  const h = s.last24;   // bilan glissant des dernières 24 heures
+  const pnl = $("kPnl"); pnl.textContent = (h.pnl > 0 ? "▲ " : h.pnl < 0 ? "▼ " : "") + signed(h.pnl);
+  pnl.className = "value " + (h.pnl > 0 ? "up" : h.pnl < 0 ? "down" : "");
+  $("kPnlSub").textContent = `${h.wins} gagnés · ${h.losses} perdus · ${h.draws} égalités`;
 
-  const decided = d.wins + d.losses, be = 100 / (1 + L.min_payout / 100);
-  const wr = decided ? 100 * d.wins / decided : null;
+  const decided = h.wins + h.losses, be = 100 / (1 + L.min_payout / 100);
+  const wr = decided ? 100 * h.wins / decided : null;
   $("kWr").textContent = wr == null ? "—" : fmt(wr, 1) + " %";
   $("kWr").className = "value " + (wr == null ? "" : wr >= be ? "up" : "down");
   $("kWrSub").textContent = `seuil de rentabilité ${fmt(be, 1)} % (payout ${L.min_payout} %)`;

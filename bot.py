@@ -120,13 +120,14 @@ async def view_menu(e: TradingEngine):
         bal = f"{await e.balance():,.2f}".replace(",", " ")
     except Exception:
         bal = "?"
-    decided = r.wins + r.losses
+    h = e.journal.last_hours(24)
+    decided = h["wins"] + h["losses"]
     state = "🟢 <b>ACTIF</b>" if e.running else "⚪️ <b>ARRÊTÉ</b>"
     text = (
         f"🤖 <b>Bot Algo Trading</b>   {e.mode_label}\n{SEP}\n"
         f"Trading auto : {state}\n"
         f"💰 Solde : <b>{bal}</b>\n"
-        f"📊 Aujourd'hui : <b>{r.pnl:+.2f}</b>  ·  {r.trades} trades  ·  {winrate(r.wins, decided)}\n"
+        f"📊 24 h : <b>{h['pnl']:+.2f}</b>  ·  {h['trades']} trades  ·  {winrate(h['wins'], decided)}\n"
         f"📍 Positions : <b>{len(e.open_trades)}/{c.max_open_trades}</b>\n"
         f"🎯 Mise {c.stake}  ·  score ≥ {c.min_score}/7  ·  payout ≥ {c.min_payout}%\n"
         f"{mg_line(e)}\n"
@@ -149,12 +150,18 @@ async def view_menu(e: TradingEngine):
 async def view_stats(e: TradingEngine):
     r, c = e.risk, settings
     r._roll_day()
+    h = e.journal.last_hours(24)
     decided = r.wins + r.losses
     loss_used = max(0.0, -r.pnl)
     text = (
-        f"📊 <b>Statistiques du {r.day:%d/%m/%Y}</b>\n{SEP}\n"
+        f"📊 <b>Dernières 24 heures</b>\n{SEP}\n"
+        f"Trades : <b>{h['trades']}</b>   ✅ {h['wins']}   ❌ {h['losses']}   ➖ {h['draws']}\n"
+        f"Réussite : <b>{winrate(h['wins'], h['wins'] + h['losses'])}</b>  "
+        f"<i>(rentable au-delà de ~52 %)</i>\n"
+        f"P&amp;L : <b>{h['pnl']:+.2f}</b>\n\n"
+        f"📅 <b>Aujourd'hui ({r.day:%d/%m})</b> — sert aux limites, repart à zéro à minuit\n"
         f"Trades : <b>{r.trades}</b>   ✅ {r.wins}   ❌ {r.losses}   ➖ {r.draws}\n"
-        f"Réussite : <b>{winrate(r.wins, decided)}</b>  <i>(rentable au-delà de ~52 %)</i>\n"
+        f"Réussite : {winrate(r.wins, decided)}\n"
         f"P&amp;L du jour : <b>{r.pnl:+.2f}</b>\n\n"
         f"<b>Limites</b>\n"
         f"Trades  {bar(r.trades, c.max_trades_per_day)}  {r.trades}/{c.max_trades_per_day}\n"

@@ -67,6 +67,7 @@ class Dashboard:
             "day": {"pnl": round(r.pnl, 2), "trades": r.trades, "wins": r.wins,
                     "losses": r.losses, "draws": r.draws,
                     "consec": r.consecutive_losses, "locked": r.locked_reason},
+            "last24": e.journal.last_hours(24),
             "limits": {"max_trades": s.max_trades_per_day, "max_loss": s.max_daily_loss,
                        "max_consec": s.max_consecutive_losses, "max_open": s.max_open_trades,
                        "stake": s.stake, "max_stake": s.max_stake, "min_payout": s.min_payout,
