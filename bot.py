@@ -1,0 +1,442 @@
+"""Bot Telegram : télécommande du moteur de trading. Lancer : python bot.py
+
+Interface : un panneau de contrôle à boutons (/menu) qui se met à jour sur place,
+des commandes dans le menu « / » de Telegram et des notifications de trade en cartes.
+"""
+import asyncio
+import html
+import logging
+import os
+import webbrowser
+from datetime import datetime
+from typing import Optional
+
+from telegram import (BotCommand, InlineKeyboardButton as Btn, InlineKeyboardMarkup,
+                      ReplyParameters, Update)
+from telegram.constants import ParseMode
+from telegram.error import BadRequest, NetworkError
+from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ContextTypes,
+                          Defaults, filters)
+
+from config import settings
+from engine import TradingEngine
+from web import Dashboard
+
+logging.basicConfig(
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO
+)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+log = logging.getLogger("bot")
+
+settings.validate()
+ADMIN = filters.User(user_id=settings.admin_id)   # seul toi peux piloter le bot
+SEP = "━━━━━━━━━━━━━━━━━━"
+esc = html.escape
+
+COMMANDS = [
+    ("menu", "🎛 Panneau de contrôle"),
+    ("go", "▶️ Démarrer le trading auto"),
+    ("stop", "⏹ Arrêter le trading auto"),
+    ("status", "📟 État, solde, dernier scan"),
+    ("stats", "📊 Statistiques du jour"),
+    ("marches", "🌍 Marchés suivis et analyse"),
+    ("positions", "📍 Positions ouvertes"),
+    ("perf", "📈 Performance (historique CSV)"),
+    ("appris", "🧠 Marchés écartés"),
+    ("stake", "💵 Changer la mise : /stake 2"),
+    ("asset", "🎯 Actif des trades manuels"),
+    ("call", "⬆️ Trade manuel CALL"),
+    ("put", "⬇️ Trade manuel PUT"),
+    ("reset", "🔓 Lever le verrou de pertes"),
+    ("help", "❓ Aide"),
+]
+
+
+# ---------------------------------------------------------------- utilitaires
+async def send(app: Application, text: str, reply_to: Optional[int] = None,
+               markup=None, tries: int = 3) -> Optional[int]:
+    """Envoie un message (HTML) à l'admin, avec nouvel essai si le réseau coupe."""
+    for i in range(1, tries + 1):
+        try:
+            m = await app.bot.send_message(
+                settings.admin_id, text, reply_markup=markup,
+                reply_parameters=ReplyParameters(reply_to, allow_sending_without_reply=True)
+                if reply_to else None,
+            )
+            return m.message_id
+        except NetworkError as err:      # coupure / lenteur réseau : on réessaie
+            if i == tries:
+                log.warning("Message Telegram non envoyé après %d essais (%s)", tries, err)
+                return None
+            await asyncio.sleep(3 * i)
+        except Exception:
+            log.exception("Envoi Telegram impossible")
+            return None
+
+
+async def notify(app: Application, text: str, reply_to: Optional[int] = None) -> Optional[int]:
+    return await send(app, text, reply_to)
+
+
+def eng(ctx: ContextTypes.DEFAULT_TYPE) -> TradingEngine:
+    return ctx.application.bot_data["engine"]
+
+
+def bar(value: float, maximum: float, width: int = 10) -> str:
+    n = 0 if maximum <= 0 else max(0, min(width, round(width * value / maximum)))
+    return "▰" * n + "▱" * (width - n)
+
+
+def short(asset: str) -> str:
+    return asset.replace("_otc", "*")
+
+
+def winrate(w: int, n: int) -> str:
+    return f"{100 * w / n:.0f}%" if n else "—"
+
+
+def kb(*rows) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[Btn(t, callback_data=d) for t, d in row] for row in rows])
+
+
+def nav(refresh: str) -> list:
+    return [("🔄 Actualiser", refresh), ("⬅️ Menu", "v:menu")]
+
+
+# ---------------------------------------------------------------- vues
+async def view_menu(e: TradingEngine):
+    r, c = e.risk, settings
+    r._roll_day()
+    try:
+        bal = f"{await e.balance():,.2f}".replace(",", " ")
+    except Exception:
+        bal = "?"
+    decided = r.wins + r.losses
+    state = "🟢 <b>ACTIF</b>" if e.running else "⚪️ <b>ARRÊTÉ</b>"
+    text = (
+        f"🤖 <b>Bot Algo Trading</b>   {e.mode_label}\n{SEP}\n"
+        f"Trading auto : {state}\n"
+        f"💰 Solde : <b>{bal}</b>\n"
+        f"📊 Aujourd'hui : <b>{r.pnl:+.2f}</b>  ·  {r.trades} trades  ·  {winrate(r.wins, decided)}\n"
+        f"📍 Positions : <b>{len(e.open_trades)}/{c.max_open_trades}</b>\n"
+        f"🎯 Mise {c.stake}  ·  score ≥ {c.min_score}/7  ·  payout ≥ {c.min_payout}%\n"
+    )
+    if r.locked_reason:
+        text += f"🔒 <b>Verrou :</b> {esc(r.locked_reason)}\n"
+    text += f"{SEP}\n🛰 <i>{esc(e.last_info)}</i>\n🕒 <i>mis à jour {datetime.now():%H:%M:%S}</i>"
+    toggle = ("⏹ Arrêter", "a:stop") if e.running else ("▶️ Démarrer", "a:go")
+    rows = [
+        [toggle, ("🔄 Actualiser", "v:menu")],
+        [("📊 Stats", "v:stats"), ("🌍 Marchés", "v:marches")],
+        [("📍 Positions", "v:positions"), ("📈 Perf", "v:perf")],
+        [("🧠 Appris", "v:appris"), ("❓ Aide", "v:help")],
+    ]
+    if r.locked_reason and "journalière" not in r.locked_reason:
+        rows.insert(1, [("🔓 Lever le verrou", "a:reset")])
+    return text, kb(*rows)
+
+
+async def view_stats(e: TradingEngine):
+    r, c = e.risk, settings
+    r._roll_day()
+    decided = r.wins + r.losses
+    loss_used = max(0.0, -r.pnl)
+    text = (
+        f"📊 <b>Statistiques du {r.day:%d/%m/%Y}</b>\n{SEP}\n"
+        f"Trades : <b>{r.trades}</b>   ✅ {r.wins}   ❌ {r.losses}   ➖ {r.draws}\n"
+        f"Réussite : <b>{winrate(r.wins, decided)}</b>  <i>(rentable au-delà de ~52 %)</i>\n"
+        f"P&amp;L du jour : <b>{r.pnl:+.2f}</b>\n\n"
+        f"<b>Limites</b>\n"
+        f"Trades  {bar(r.trades, c.max_trades_per_day)}  {r.trades}/{c.max_trades_per_day}\n"
+        f"Perte  {bar(loss_used, c.max_daily_loss)}  {loss_used:.2f}/{c.max_daily_loss}\n"
+        f"Série  {bar(r.consecutive_losses, c.max_consecutive_losses)}  "
+        f"{r.consecutive_losses}/{c.max_consecutive_losses} pertes d'affilée\n\n"
+        f"🔒 Verrou : {esc(r.locked_reason) if r.locked_reason else 'aucun'}"
+    )
+    return text, kb(nav("v:stats"))
+
+
+async def view_marches(e: TradingEngine):
+    if not e.markets:
+        return ("🌍 Aucun marché scanné pour l'instant.\n<i>Attends la prochaine bougie.</i>",
+                kb(nav("v:marches")))
+    blocked = e.journal.blocked_assets()
+    lines = [f"{'Marché':<12}{'%':>3} {'RSI':>4} {'BB':>5} Sc"]
+    for a, p in sorted(e.markets.items(), key=lambda x: (-x[1], x[0])):
+        an = e.analysis.get(a)
+        tag = " 🧠" if a in blocked else (" 📍" if a in e.open_trades else "")
+        if an:
+            sig = {"call": "⬆", "put": "⬇"}.get(an["direction"], " ")
+            lines.append(f"{short(a)[:12]:<12}{p:>3} {an['rsi']:>4.0f} {an['bb_pos']:>5.2f} "
+                         f"{an['score']}{sig}{tag}")
+        else:
+            lines.append(f"{short(a)[:12]:<12}{p:>3}  … chargement{tag}")
+    text = (
+        f"🌍 <b>{len(e.markets)} marchés suivis</b> (payout ≥ {settings.min_payout}%)\n"
+        f"<pre>{esc(chr(10).join(lines))}</pre>\n"
+        f"<i>* = OTC · Sc = score/7 · ⬆⬇ signal · 📍 position · 🧠 écarté</i>"
+    )
+    return text, kb(nav("v:marches"))
+
+
+async def view_positions(e: TradingEngine):
+    if not e.open_trades:
+        text = "📍 <b>Aucune position ouverte.</b>"
+    else:
+        rows = "\n".join(f"• <b>{esc(a)}</b> — mise {m}" for a, m in e.open_trades.items())
+        text = f"📍 <b>Positions ouvertes ({len(e.open_trades)}/{settings.max_open_trades})</b>\n{SEP}\n{rows}"
+    return text, kb(nav("v:positions"))
+
+
+def _table(j, key: str, top: int) -> str:
+    s = j.stats_by(key)
+    if not s:
+        return "—"
+    out = [f"{'':<12}{'nb':>4} {'réus.':>5} {'P&L':>7}"]
+    for k, (w, n, p) in sorted(s.items(), key=lambda x: -x[1][1])[:top]:
+        out.append(f"{short(k or 'manuel')[:12]:<12}{n:>4} {winrate(w, n):>5} {p:>+7.2f}")
+    return esc("\n".join(out))
+
+
+async def view_perf(e: TradingEngine):
+    j = e.journal
+    if not j.rows:
+        return "📈 <b>Pas encore de trades enregistrés.</b>", kb(nav("v:perf"))
+    text = (
+        f"📈 <b>Performance</b>\n<i>{esc(j.global_stats())}</i>\n\n"
+        f"<b>Par marché</b>\n<pre>{_table(j, 'actif', 12)}</pre>\n"
+        f"<b>Par score</b>\n<pre>{_table(j, 'score', 8)}</pre>\n"
+        f"<b>Par heure</b>\n<pre>{_table(j, 'heure', 24)}</pre>"
+    )
+    return text, kb(nav("v:perf"))
+
+
+async def view_appris(e: TradingEngine):
+    b = e.journal.blocked_assets()
+    if not b:
+        text = (f"🧠 <b>Aucun marché écarté.</b>\n<i>Un marché est écarté après "
+                f"≥ {settings.learn_min_trades} trades avec moins de "
+                f"{settings.learn_min_winrate:.0f}% de réussite.</i>")
+    else:
+        rows = "\n".join(f"• <b>{esc(a)}</b> — {w:.0f}% de réussite" for a, w in sorted(b.items()))
+        text = f"🧠 <b>Marchés écartés par l'apprentissage</b>\n{SEP}\n{rows}"
+    return text, kb(nav("v:appris"))
+
+
+async def view_help(e: TradingEngine):
+    cmds = "\n".join(f"/{n} — {esc(d.split(' ', 1)[1])}" for n, d in COMMANDS)
+    text = (
+        f"❓ <b>Aide</b>\n{SEP}\n"
+        "Le plus simple : utilise les <b>boutons</b> du panneau /menu.\n\n"
+        f"{cmds}\n\n"
+        f"🖥 Interface graphique sur le PC : http://127.0.0.1:{os.getenv('WEB_PORT', '8080')}"
+    )
+    return text, kb([("⬅️ Menu", "v:menu")])
+
+
+VIEWS = {
+    "menu": view_menu, "stats": view_stats, "marches": view_marches,
+    "positions": view_positions, "perf": view_perf, "appris": view_appris, "help": view_help,
+}
+
+
+async def send_view(update: Update, ctx, name: str) -> None:
+    text, markup = await VIEWS[name](eng(ctx))
+    await update.message.reply_text(text, reply_markup=markup, disable_web_page_preview=True)
+
+
+# ---------------------------------------------------------------- actions
+def do_go(e: TradingEngine) -> Optional[str]:
+    refusal = e.risk.can_trade(settings.stake)
+    if refusal:
+        return refusal
+    e.running = True
+    return None
+
+
+async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    q = update.callback_query
+    if q.from_user.id != settings.admin_id:
+        return await q.answer("⛔ Accès refusé", show_alert=True)
+    e = eng(ctx)
+    kind, _, name = (q.data or "").partition(":")
+    toast = None
+    if kind == "a":
+        if name == "go":
+            refusal = do_go(e)
+            toast = f"Impossible : {refusal}" if refusal else "▶️ Trading auto activé"
+        elif name == "stop":
+            e.running = False
+            toast = "⏹ Trading auto arrêté"
+        elif name == "reset":
+            e.risk.reset_lock()
+            toast = f"Verrou : {e.risk.locked_reason or 'levé'}"
+        name = "menu"
+    if name not in VIEWS:
+        return await q.answer()
+    await q.answer(toast, show_alert=bool(toast and toast.startswith("Impossible")))
+    text, markup = await VIEWS[name](e)
+    try:
+        await q.edit_message_text(text, reply_markup=markup, disable_web_page_preview=True)
+    except BadRequest as err:   # contenu identique : rien à changer
+        if "not modified" not in str(err):
+            raise
+
+
+# ---------------------------------------------------------------- commandes
+async def cmd_menu(update: Update, ctx):
+    await send_view(update, ctx, "menu")
+
+
+async def cmd_help(update: Update, ctx):
+    await send_view(update, ctx, "help")
+
+
+async def cmd_go(update: Update, ctx):
+    refusal = do_go(eng(ctx))
+    if refusal:
+        return await update.message.reply_text(f"⛔ Impossible : {esc(refusal)}")
+    await send_view(update, ctx, "menu")
+
+
+async def cmd_stop(update: Update, ctx):
+    eng(ctx).running = False
+    await update.message.reply_text(
+        "⏹ <b>Trading auto arrêté</b>\n<i>Les positions en cours se terminent normalement.</i>")
+
+
+async def cmd_status(update: Update, ctx):
+    await send_view(update, ctx, "menu")
+
+
+async def cmd_stats(update: Update, ctx):
+    await send_view(update, ctx, "stats")
+
+
+async def cmd_marches(update: Update, ctx):
+    await send_view(update, ctx, "marches")
+
+
+async def cmd_positions(update: Update, ctx):
+    await send_view(update, ctx, "positions")
+
+
+async def cmd_perf(update: Update, ctx):
+    await send_view(update, ctx, "perf")
+
+
+async def cmd_appris(update: Update, ctx):
+    await send_view(update, ctx, "appris")
+
+
+async def cmd_stake(update: Update, ctx):
+    try:
+        v = float(ctx.args[0].replace(",", "."))
+        assert 0 < v <= settings.max_stake
+    except Exception:
+        return await update.message.reply_text(
+            f"💵 Mise actuelle : <b>{settings.stake}</b>\n"
+            f"Usage : <code>/stake 2</code> (entre 0 et {settings.max_stake})")
+    settings.stake = v
+    await update.message.reply_text(f"💵 Mise réglée à <b>{v}</b>")
+
+
+async def cmd_asset(update: Update, ctx):
+    if not ctx.args:
+        return await update.message.reply_text(
+            f"🎯 Actif actuel : <b>{esc(settings.asset)}</b>\nUsage : <code>/asset EURUSD_otc</code>")
+    settings.asset = ctx.args[0]
+    await update.message.reply_text(f"🎯 Actif des trades manuels : <b>{esc(settings.asset)}</b>")
+
+
+async def _manual(update: Update, ctx, direction: str):
+    e = eng(ctx)
+    if settings.asset in e.open_trades:
+        return await update.message.reply_text(
+            f"📍 Une position est déjà ouverte sur <b>{esc(settings.asset)}</b>.")
+    refusal = e.risk.can_trade(settings.stake, sum(e.open_trades.values()), len(e.open_trades))
+    if refusal:
+        return await update.message.reply_text(f"⛔ Refusé : {esc(refusal)}")
+    ctx.application.create_task(e.place(direction))
+
+
+async def cmd_call(update: Update, ctx):
+    await _manual(update, ctx, "call")
+
+
+async def cmd_put(update: Update, ctx):
+    await _manual(update, ctx, "put")
+
+
+async def cmd_reset(update: Update, ctx):
+    e = eng(ctx)
+    e.risk.reset_lock()
+    await update.message.reply_text(f"🔓 Verrou : <b>{esc(e.risk.locked_reason or 'levé')}</b>")
+
+
+# ---------------------------------------------------------------- cycle de vie
+async def on_error(update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    from telegram.error import NetworkError, TimedOut
+    if isinstance(ctx.error, (NetworkError, TimedOut)):
+        log.warning("Coupure réseau Telegram (%s), nouvelle tentative automatique", ctx.error)
+    else:
+        log.error("Erreur Telegram", exc_info=ctx.error)
+
+
+async def post_init(app: Application) -> None:
+    try:
+        await app.bot.set_my_commands([BotCommand(n, d) for n, d in COMMANDS])
+    except Exception:
+        log.warning("Menu des commandes Telegram non mis à jour")
+    engine = TradingEngine(settings, lambda t, reply_to=None: notify(app, t, reply_to))
+    await engine.connect()
+    app.bot_data["engine"] = engine
+    engine.start_loop()
+    port = int(os.getenv("WEB_PORT", "8080"))
+    dash = Dashboard(engine, settings, port=port)
+    try:
+        await dash.start()
+        app.bot_data["dashboard"] = dash
+        if os.getenv("OPEN_BROWSER", "true").lower() != "false":
+            webbrowser.open(f"http://127.0.0.1:{port}")
+    except OSError as err:
+        log.error("Interface graphique indisponible (port %d occupé ?) : %s", port, err)
+    text, markup = await view_menu(engine)
+    await send(app, "✅ <b>Bot connecté</b>\n\n" + text, markup=markup)
+
+
+async def post_shutdown(app: Application) -> None:
+    d = app.bot_data.get("dashboard")
+    if d:
+        await d.stop()
+    e = app.bot_data.get("engine")
+    if e:
+        await e.close()
+
+
+def main() -> None:
+    app = (
+        Application.builder()
+        .token(settings.telegram_token)
+        .defaults(Defaults(parse_mode=ParseMode.HTML))
+        .connect_timeout(20).read_timeout(30).write_timeout(30).pool_timeout(20)
+        .get_updates_connect_timeout(20).get_updates_read_timeout(30)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
+        .build()
+    )
+    for name, fn in {
+        "start": cmd_menu, "menu": cmd_menu, "help": cmd_help, "go": cmd_go, "stop": cmd_stop,
+        "status": cmd_status, "stats": cmd_stats, "stake": cmd_stake,
+        "asset": cmd_asset, "marches": cmd_marches, "positions": cmd_positions,
+        "perf": cmd_perf, "appris": cmd_appris, "call": cmd_call, "put": cmd_put, "reset": cmd_reset,
+    }.items():
+        app.add_handler(CommandHandler(name, fn, filters=ADMIN))
+    app.add_handler(CallbackQueryHandler(on_button))
+    app.add_error_handler(on_error)
+    log.info("Bot démarré, Ctrl+C pour arrêter")
+    app.run_polling(drop_pending_updates=True)
+
+
+if __name__ == "__main__":
+    main()

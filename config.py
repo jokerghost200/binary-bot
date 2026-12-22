@@ -1,0 +1,61 @@
+"""Configuration chargée depuis le fichier .env."""
+import os
+from dataclasses import dataclass
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def _bool(name: str, default: bool = False) -> bool:
+    return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "oui")
+
+
+@dataclass
+class Settings:
+    # Telegram
+    telegram_token: str = os.getenv("TELEGRAM_TOKEN", "")
+    admin_id: int = int(os.getenv("TELEGRAM_ADMIN_ID", "0"))
+
+    # Pocket Option
+    # Vide => session "Try demo" invitée (aucun compte, aucun argent réel).
+    po_ssid: str = os.getenv("PO_SSID", "")
+    # Sécurité : même avec un SSID réel, le bot refuse de trader en réel sans ce flag.
+    allow_real: bool = _bool("ALLOW_REAL_MONEY", False)
+    # Récupère un SSID frais automatiquement (après `python ssid_grabber.py --login`)
+    auto_ssid: bool = _bool("AUTO_SSID", True)
+
+    # Stratégie
+    asset: str = os.getenv("ASSET", "EURUSD_otc")   # pour /call et /put manuels
+    timeframe: int = int(os.getenv("TIMEFRAME", "60"))      # bougies en secondes
+    expiry: int = int(os.getenv("EXPIRY", "60"))            # durée du trade en secondes
+    ema_slow: int = int(os.getenv("EMA_SLOW", "21"))
+    rsi_period: int = int(os.getenv("RSI_PERIOD", "14"))
+    rsi_low: float = float(os.getenv("RSI_LOW", "30"))
+    rsi_high: float = float(os.getenv("RSI_HIGH", "70"))
+
+    # Gestion du risque
+    stake: float = float(os.getenv("STAKE", "1"))
+    max_stake: float = float(os.getenv("MAX_STAKE", "5"))
+    max_daily_loss: float = float(os.getenv("MAX_DAILY_LOSS", "10"))
+    max_trades_per_day: int = int(os.getenv("MAX_TRADES_PER_DAY", "30"))
+    max_consecutive_losses: int = int(os.getenv("MAX_CONSECUTIVE_LOSSES", "4"))
+    max_open_trades: int = int(os.getenv("MAX_OPEN_TRADES", "3"))   # positions simultanées
+    min_score: int = int(os.getenv("MIN_SCORE", "4"))               # confluence minimum (sur 7)
+    learn_min_trades: int = int(os.getenv("LEARN_MIN_TRADES", "15"))
+    learn_min_winrate: float = float(os.getenv("LEARN_MIN_WINRATE", "45"))
+    min_payout: int = int(os.getenv("MIN_PAYOUT", "92"))     # en % — seuls ces marchés sont tradés
+    max_markets: int = int(os.getenv("MAX_MARKETS", "10"))   # marchés suivis en même temps
+    # Un signal n'est tradé que s'il est détecté dans cette fraction de bougie après sa clôture
+    max_signal_delay: float = float(os.getenv("MAX_SIGNAL_DELAY", "0.5"))
+
+    def validate(self) -> None:
+        if not self.telegram_token:
+            raise SystemExit("TELEGRAM_TOKEN manquant dans .env")
+        if not self.admin_id:
+            raise SystemExit("TELEGRAM_ADMIN_ID manquant dans .env (ton ID Telegram numérique)")
+        if self.stake > self.max_stake:
+            raise SystemExit("STAKE ne peut pas dépasser MAX_STAKE")
+
+
+settings = Settings()

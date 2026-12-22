@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hero Binary — Tableau de bord</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #111111;
+    --surface-1: #191919;
+    --surface-2: #222222;
+    --border: #2c2c2c;
+    --grid: #2a2a2a;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --series-1: #338ced;
+    --good: #0aac23;
+    --warning: #fbb315;
+    --critical: #dc3c3d;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text-primary);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  .wrap { max-width: 1400px; margin: 0 auto; padding: 20px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 18px; }
+  h1 { font-size: 20px; margin: 0 8px 0 0; letter-spacing: .2px; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+    border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border);
+    font-size: 12px; color: var(--text-primary);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-secondary); }
+  .dot.good { background: var(--good); } .dot.critical { background: var(--critical); }
+  .dot.warning { background: var(--warning); }
+  .spacer { flex: 1; }
+  button {
+    font: inherit; color: var(--text-primary); background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; cursor: pointer;
+  }
+  button:hover { border-color: #444; }
+  button.primary { background: #1f5f2a; border-color: #2b7a37; }
+  button.danger { background: #5c1f20; border-color: #7a2b2c; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .grid { display: grid; gap: 14px; }
+  .kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); margin-bottom: 14px; }
+  .two { grid-template-columns: 2fr 1fr; margin-bottom: 14px; }
+  .half { grid-template-columns: 1fr 1fr; margin-bottom: 14px; }
+  @media (max-width: 1100px) { .kpis { grid-template-columns: repeat(3, 1fr); } .two, .half { grid-template-columns: 1fr; } }
+  @media (max-width: 600px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; min-width: 0; }
+  .card h2 { font-size: 13px; font-weight: 600; color: var(--text-secondary); margin: 0 0 10px; text-transform: uppercase; letter-spacing: .6px; }
+  .label { font-size: 12px; color: var(--text-secondary); }
+  .value { font-size: 26px; font-weight: 650; margin: 2px 0 4px; white-space: nowrap; }
+  .sub { font-size: 12px; color: var(--text-secondary); }
+  .up { color: var(--good); } .down { color: var(--critical); }
+  .meter { position: relative; height: 6px; background: var(--surface-2); border-radius: 3px; margin-top: 8px; overflow: visible; }
+  .meter > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--series-1); }
+  .meter > b { position: absolute; top: -4px; width: 2px; height: 14px; background: var(--text-primary); }
+  .meter.warn > i { background: var(--warning); } .meter.crit > i { background: var(--critical); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-weight: 600; color: var(--text-secondary); padding: 6px 8px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--surface-1); }
+  td { padding: 6px 8px; border-bottom: 1px solid #222; white-space: nowrap; }
+  td.num, th.num { text-align: right; }
+  tr:hover td { background: #1e1e1e; }
+  .scroll { max-height: 380px; overflow: auto; }
+  .tag { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); }
+  .tag.call { border-color: #2b7a37; } .tag.put { border-color: #7a2b2c; }
+  .chart { position: relative; height: 280px; }
+  .chart svg { width: 100%; height: 100%; display: block; }
+  .tip {
+    position: absolute; pointer-events: none; background: #0c0c0c; border: 1px solid #333;
+    border-radius: 8px; padding: 8px 10px; font-size: 12px; display: none; min-width: 150px; z-index: 5;
+  }
+  .empty { color: var(--text-secondary); padding: 30px 0; text-align: center; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  input[type=number] { width: 90px; font: inherit; color: var(--text-primary); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; }
+  #toast { position: fixed; bottom: 18px; right: 18px; background: #0c0c0c; border: 1px solid #333; border-radius: 8px; padding: 10px 14px; display: none; }
+  .warnbox { background: #2a2109; border: 1px solid #5a4510; border-radius: 8px; padding: 8px 12px; margin-bottom: 14px; display: none; }
+  .warnbox.crit { background: #2a0f0f; border-color: #5a1d1e; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+  dt { color: var(--text-secondary); } dd { margin: 0; text-align: right; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🤖 Hero Binary</h1>
+    <span class="badge" id="mode">—</span>
+    <span class="badge"><span class="dot" id="connDot"></span><span id="conn">connexion…</span></span>
+    <span class="badge"><span class="dot" id="runDot"></span><span id="run">—</span></span>
+    <span class="spacer"></span>
+    <button class="primary" id="btnGo">▶ Démarrer</button>
+    <button class="danger" id="btnStop">⏹ Arrêter</button>
+    <button id="btnReset" title="Lever le verrou de pertes consécutives">↺ Lever le verrou</button>
+  </header>
+
+  <div class="warnbox" id="lockBox"></div>
+
+  <section class="grid kpis">
+    <div class="card"><div class="label">Solde</div><div class="value" id="kBal">—</div><div class="sub" id="kMode">—</div></div>
+    <div class="card"><div class="label">P&amp;L du jour</div><div class="value" id="kPnl">—</div><div class="sub" id="kPnlSub">—</div></div>
+    <div class="card"><div class="label">Réussite du jour</div><div class="value" id="kWr">—</div>
+      <div class="sub" id="kWrSub">seuil de rentabilité —</div>
+      <div class="meter" id="mWr"><i></i><b title="seuil de rentabilité"></b></div></div>
+    <div class="card"><div class="label">Trades du jour</div><div class="value" id="kTr">—</div>
+      <div class="sub" id="kTrSub">—</div><div class="meter" id="mTr"><i></i></div></div>
+    <div class="card"><div class="label">Perte max du jour</div><div class="value" id="kLoss">—</div>
+      <div class="sub" id="kLossSub">—</div><div class="meter" id="mLoss"><i></i></div></div>
+    <div class="card"><div class="label">Positions ouvertes</div><div class="value" id="kOpen">—</div>
+      <div class="sub" id="kConsec">—</div><div class="meter" id="mConsec"><i></i></div></div>
+  </section>
+
+  <section class="grid two">
+    <div class="card">
+      <h2>P&amp;L cumulé — tous les trades enregistrés</h2>
+      <div class="chart" id="chart"><div class="tip" id="tip"></div></div>
+    </div>
+    <div class="card">
+      <h2>Positions ouvertes</h2>
+      <div id="openList" class="sub">Aucune position ouverte.</div>
+      <h2 style="margin-top:18px">Réglages</h2>
+      <div class="row" style="margin-bottom:12px">
+        <label class="label" for="stake">Mise</label>
+        <input type="number" id="stake" min="0.1" step="0.1">
+        <button id="btnStake">Appliquer</button>
+      </div>
+      <dl id="settings"></dl>
+    </div>
+  </section>
+
+  <section class="card" style="margin-bottom:14px">
+    <h2>Marchés scannés <span id="mktCount" class="sub"></span></h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Marché</th><th class="num">Payout</th><th class="num">RSI</th><th class="num">Bollinger</th><th>Tendance</th><th class="num">Score</th><th>Signal</th><th>État</th></tr></thead>
+        <tbody id="mkt"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="grid half">
+    <div class="card">
+      <h2>Derniers trades</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Date</th><th>Heure</th><th>Marché</th><th>Sens</th><th class="num">Score</th><th>Résultat</th><th class="num">Profit</th></tr></thead>
+          <tbody id="trades"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Performance par marché <span class="sub">(apprentissage)</span></h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Marché</th><th class="num">Trades</th><th class="num">Réussite</th><th class="num">P&amp;L</th></tr></thead>
+          <tbody id="perf"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <div class="sub" id="footer">—</div>
+</div>
+<div id="toast"></div>
+
+<script>
+const TOKEN = "__TOKEN__";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = (v, d = 2) => v == null || isNaN(v) ? "—" : Number(v).toLocaleString("fr-FR", {minimumFractionDigits: d, maximumFractionDigits: d});
+const signed = v => (v > 0 ? "+" : "") + fmt(v);
+let S = null;
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.style.display = "none", 3000);
+}
+async function act(name, body) {
+  try {
+    const r = await fetch("/api/" + name, {method: "POST", headers: {"X-Token": TOKEN, "Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+    const j = await r.json(); toast((j.ok ? "✓ " : "⚠ ") + j.msg); refresh();
+  } catch (e) { toast("⚠ Bot injoignable"); }
+}
+$("btnGo").onclick = () => act("go");
+$("btnStop").onclick = () => act("stop");
+$("btnReset").onclick = () => act("reset");
+$("btnStake").onclick = () => act("stake", {stake: $("stake").value});
+
+function meter(id, frac, cls, mark) {
+  const m = $(id); m.className = "meter" + (cls ? " " + cls : "");
+  m.querySelector("i").style.width = Math.max(0, Math.min(1, frac)) * 100 + "%";
+  const b = m.querySelector("b"); if (b && mark != null) b.style.left = mark * 100 + "%";
+}
+
+function render(s) {
+  S = s; const d = s.day, L = s.limits;
+  const demo = s.mode === "demo";
+  $("mode").textContent = demo ? "🧪 DÉMO" : "💰 RÉEL";
+  $("connDot").className = "dot " + (s.connected ? "good" : "critical");
+  $("conn").textContent = s.connected ? "Pocket Option connecté" : "Pas de données marché";
+  $("runDot").className = "dot " + (s.running ? "good" : "warning");
+  $("run").textContent = s.running ? "Trading auto actif" : "Trading auto arrêté";
+  $("btnGo").disabled = s.running; $("btnStop").disabled = !s.running;
+
+  const lb = $("lockBox");
+  if (d.locked) { lb.style.display = "block"; lb.className = "warnbox crit"; lb.textContent = "⛔ Verrou : " + d.locked; }
+  else if (!s.connected) { lb.style.display = "block"; lb.className = "warnbox"; lb.textContent = "⚠ Aucune donnée de marché : le bot tente de se reconnecter. Si ça dure, le SSID a sans doute expiré."; }
+  else lb.style.display = "none";
+
+  $("kBal").textContent = fmt(s.balance);
+  $("kMode").textContent = demo ? "compte démo (argent fictif)" : "compte réel";
+  const pnl = $("kPnl"); pnl.textContent = (d.pnl > 0 ? "▲ " : d.pnl < 0 ? "▼ " : "") + signed(d.pnl);
+  pnl.className = "value " + (d.pnl > 0 ? "up" : d.pnl < 0 ? "down" : "");
+  $("kPnlSub").textContent = `${d.wins} gagnés · ${d.losses} perdus · ${d.draws} égalités`;
+
+  const decided = d.wins + d.losses, be = 100 / (1 + L.min_payout / 100);
+  const wr = decided ? 100 * d.wins / decided : null;
+  $("kWr").textContent = wr == null ? "—" : fmt(wr, 1) + " %";
+  $("kWr").className = "value " + (wr == null ? "" : wr >= be ? "up" : "down");
+  $("kWrSub").textContent = `seuil de rentabilité ${fmt(be, 1)} % (payout ${L.min_payout} %)`;
+  meter("mWr", (wr || 0) / 100, wr != null && wr < be ? "crit" : "", be / 100);
+
+  $("kTr").textContent = `${d.trades} / ${L.max_trades}`;
+  $("kTrSub").textContent = `${Math.max(0, L.max_trades - d.trades)} restants aujourd'hui`;
+  meter("mTr", d.trades / L.max_trades, d.trades / L.max_trades > .85 ? "warn" : "");
+
+  const lost = Math.max(0, -d.pnl);
+  $("kLoss").textContent = `${fmt(lost)} / ${fmt(L.max_loss, 0)}`;
+  $("kLossSub").textContent = "arrêt automatique à " + fmt(L.max_loss, 0);
+  meter("mLoss", lost / L.max_loss, lost / L.max_loss > .7 ? "crit" : lost / L.max_loss > .4 ? "warn" : "");
+
+  $("kOpen").textContent = `${s.open.length} / ${L.max_open}`;
+  $("kConsec").textContent = `pertes d'affilée : ${d.consec} / ${L.max_consec}`;
+  meter("mConsec", d.consec / L.max_consec, d.consec / L.max_consec > .6 ? "crit" : d.consec / L.max_consec > .3 ? "warn" : "");
+
+  $("openList").innerHTML = s.open.length
+    ? s.open.map(o => `<div class="row" style="justify-content:space-between;padding:5px 0;border-bottom:1px solid #222"><span>📍 ${esc(o.asset)}</span><span>mise ${fmt(o.stake)}</span></div>`).join("")
+    : "Aucune position ouverte.";
+
+  if (document.activeElement !== $("stake")) $("stake").value = L.stake;
+  $("stake").max = L.max_stake;
+  $("settings").innerHTML = [
+    ["Mise max", fmt(L.max_stake)], ["Payout minimum", L.min_payout + " %"], ["Score minimum", L.min_score + " / 7"],
+    ["Bougies", L.timeframe + " s"], ["Expiration", L.expiry + " s"], ["Positions max", L.max_open],
+  ].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+
+  $("mktCount").textContent = `— ${s.markets.length} marchés ≥ ${L.min_payout} %`;
+  $("mkt").innerHTML = s.markets.length ? s.markets.map(m => {
+    const sig = m.signal ? `<span class="tag ${m.signal}">${m.signal === "call" ? "▲ CALL" : "▼ PUT"}</span>` : "";
+    const st = m.blocked ? "🧠 écarté" : m.open ? "📍 position ouverte" : "";
+    const tr = m.trend == null ? "—" : m.trend === "up" ? "↑ hausse" : "↓ baisse";
+    return `<tr><td>${esc(m.asset)}</td><td class="num">${m.payout} %</td><td class="num">${m.rsi == null ? "—" : fmt(m.rsi, 1)}</td>
+      <td class="num">${m.bb == null ? "—" : fmt(m.bb, 2)}</td><td>${tr}</td><td class="num">${m.score ?? "—"}</td><td>${sig}</td><td class="sub">${st}</td></tr>`;
+  }).join("") : `<tr><td colspan="8" class="empty">En attente du premier scan (prochaine bougie)…</td></tr>`;
+
+  const tr = s.trades.slice(-60).reverse();
+  $("trades").innerHTML = tr.length ? tr.map(t => {
+    const res = t.resultat === "win" ? '<span class="up">✅ gagné</span>' : t.resultat === "loss" ? '<span class="down">❌ perdu</span>' : "➖ égalité";
+    const p = parseFloat(t.profit);
+    return `<tr><td>${esc(t.date)}</td><td>${esc(t.heure)}</td><td>${esc(t.actif)}</td><td><span class="tag ${esc(t.sens)}">${t.sens === "call" ? "▲ CALL" : "▼ PUT"}</span></td>
+      <td class="num">${esc(t.score)}</td><td>${res}</td><td class="num ${p > 0 ? "up" : p < 0 ? "down" : ""}">${signed(p)}</td></tr>`;
+  }).join("") : `<tr><td colspan="7" class="empty">Aucun trade enregistré pour l'instant.</td></tr>`;
+
+  $("perf").innerHTML = s.perf.length ? s.perf.map(p => {
+    const w = p.n ? 100 * p.wins / p.n : null;
+    return `<tr><td>${esc(p.asset)}</td><td class="num">${p.n}</td><td class="num ${w == null ? "" : w >= be ? "up" : "down"}">${w == null ? "—" : fmt(w, 1) + " %"}</td>
+      <td class="num ${p.pnl > 0 ? "up" : p.pnl < 0 ? "down" : ""}">${signed(p.pnl)}</td></tr>`;
+  }).join("") : `<tr><td colspan="4" class="empty">Pas encore de données.</td></tr>`;
+
+  $("footer").textContent = "Dernier scan : " + s.last_info + " · mis à jour " + new Date().toLocaleTimeString("fr-FR");
+  drawChart(s.trades);
+}
+
+/* ---------- graphique P&L cumulé (une série, ligne 2px, ligne zéro, info-bulle au survol) ---------- */
+let pts = [];
+function drawChart(trades) {
+  const box = $("chart"), W = box.clientWidth, H = box.clientHeight;
+  const pad = {l: 52, r: 14, t: 12, b: 26};
+  box.querySelectorAll("svg, .empty").forEach(n => n.remove());
+  if (!trades.length) { box.insertAdjacentHTML("afterbegin", '<div class="empty">Le graphique apparaîtra après le premier trade.</div>'); pts = []; return; }
+  let c = 0;
+  pts = [{i: 0, y: 0, t: null}].concat(trades.map((t, k) => ({i: k + 1, y: (c += parseFloat(t.profit) || 0), t})));
+  const ys = pts.map(p => p.y), lo = Math.min(0, ...ys), hi = Math.max(0, ...ys), span = (hi - lo) || 1;
+  const x = i => pad.l + (W - pad.l - pad.r) * i / Math.max(1, pts.length - 1);
+  const y = v => pad.t + (H - pad.t - pad.b) * (1 - (v - lo) / span);
+  const ticks = 4, grid = [];
+  for (let k = 0; k <= ticks; k++) {
+    const v = lo + span * k / ticks;
+    grid.push(`<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)" stroke-width="1"/>
+      <text x="${pad.l - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--text-secondary)">${signed(v)}</text>`);
+  }
+  const d = pts.map((p, k) => (k ? "L" : "M") + x(p.i).toFixed(1) + "," + y(p.y).toFixed(1)).join("");
+  const last = pts[pts.length - 1];
+  box.insertAdjacentHTML("afterbegin", `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="P&L cumulé : ${signed(last.y)} après ${pts.length - 1} trades">
+    ${grid.join("")}
+    <line x1="${pad.l}" x2="${W - pad.r}" y1="${y(0)}" y2="${y(0)}" stroke="var(--text-secondary)" stroke-width="1" stroke-dasharray="3 3"/>
+    <text x="${pad.l}" y="${H - 6}" font-size="11" fill="var(--text-secondary)">trade 1</text>
+    <text x="${W - pad.r}" y="${H - 6}" text-anchor="end" font-size="11" fill="var(--text-secondary)">trade ${pts.length - 1}</text>
+    <path d="${d}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${x(last.i)}" cy="${y(last.y)}" r="4" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="2"/>
+    <line id="xh" y1="${pad.t}" y2="${H - pad.b}" stroke="var(--text-secondary)" stroke-width="1" visibility="hidden"/>
+    <circle id="xd" r="5" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="2" visibility="hidden"/>
+    <rect x="${pad.l}" y="0" width="${W - pad.l - pad.r}" height="${H}" fill="transparent" id="hit"/>
+  </svg>`);
+  const svg = box.querySelector("svg"), tip = $("tip");
+  svg.querySelector("#hit").addEventListener("mousemove", ev => {
+    const r = svg.getBoundingClientRect(), mx = ev.clientX - r.left;
+    const i = Math.round((mx - pad.l) / (W - pad.l - pad.r) * (pts.length - 1));
+    const p = pts[Math.max(0, Math.min(pts.length - 1, i))];
+    const xh = svg.querySelector("#xh"), xd = svg.querySelector("#xd");
+    xh.setAttribute("x1", x(p.i)); xh.setAttribute("x2", x(p.i)); xh.setAttribute("visibility", "visible");
+    xd.setAttribute("cx", x(p.i)); xd.setAttribute("cy", y(p.y)); xd.setAttribute("visibility", "visible");
+    const t = p.t;
+    tip.innerHTML = t
+      ? `<div><b>Trade ${p.i}</b> · ${esc(t.date)} ${esc(t.heure)}</div><div>${esc(t.actif)} · ${t.sens === "call" ? "▲ CALL" : "▼ PUT"}</div>
+         <div>${t.resultat === "win" ? "✅ gagné" : t.resultat === "loss" ? "❌ perdu" : "➖ égalité"} ${signed(parseFloat(t.profit))}</div>
+         <div style="margin-top:4px">Cumul : <b>${signed(p.y)}</b></div>`
+      : "<div>Départ : 0</div>";
+    tip.style.display = "block";
+    const tx = x(p.i) + 14, tw = tip.offsetWidth;
+    tip.style.left = (tx + tw > W ? x(p.i) - tw - 14 : tx) + "px";
+    tip.style.top = Math.max(0, y(p.y) - 40) + "px";
+  });
+  svg.querySelector("#hit").addEventListener("mouseleave", () => {
+    tip.style.display = "none";
+    svg.querySelector("#xh").setAttribute("visibility", "hidden");
+    svg.querySelector("#xd").setAttribute("visibility", "hidden");
+  });
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("/api/state", {cache: "no-store"});
+    render(await r.json());
+  } catch (e) {
+    $("connDot").className = "dot critical"; $("conn").textContent = "Bot injoignable (arrêté ?)";
+  }
+}
+window.addEventListener("resize", () => S && drawChart(S.trades));
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>

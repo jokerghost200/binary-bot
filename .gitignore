@@ -1,0 +1,7 @@
+.env
+.venv/
+__pycache__/
+.po_profile/
+trades.csv
+bot.log
+*.log

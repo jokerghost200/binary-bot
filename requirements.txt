@@ -1,0 +1,5 @@
+BinaryOptionsToolsV2==0.2.18
+python-telegram-bot==22.8
+python-dotenv
+aiohttp
+playwright

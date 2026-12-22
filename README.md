@@ -1,0 +1,104 @@
+# Bot Algo Trading binaire — Pocket Option + Telegram
+
+Le bot applique une stratégie de retournement RSI sur Pocket Option et se pilote depuis Telegram.
+
+> ⚠️ **Avertissement.** Les options binaires sont interdites aux particuliers dans l'UE et sont très risquées.
+> La bibliothèque `BinaryOptionsToolsV2` n'est **pas officielle** : elle peut cesser de fonctionner, et
+> l'automatisation peut violer les conditions de Pocket Option (risque de blocage du compte).
+> Avec un payout de 80 %, il faut gagner **plus de 55,6 %** des trades rien que pour ne pas perdre d'argent.
+> Utilise **le compte DÉMO** pendant des semaines avant d'envisager le réel.
+
+## Installation
+
+```powershell
+cd C:\Users\JOKER\binary-bot
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+copy .env.example .env
+```
+
+## Configuration (.env)
+
+1. **Token Telegram** : écris à `@BotFather`, envoie `/newbot`, puis copie le token dans `TELEGRAM_TOKEN`.
+2. **Ton ID Telegram** : écris à `@userinfobot` et copie l'ID dans `TELEGRAM_ADMIN_ID`. Seul cet ID peut commander le bot.
+3. **SSID Pocket Option** (compte DÉMO) :
+   - connecte-toi sur pocketoption.com et passe sur le **compte démo** ;
+   - ouvre les outils développeur (F12), onglet **Network**, filtre **WS**, puis recharge la page ;
+   - clique sur la connexion WebSocket, onglet **Messages**, et cherche le message envoyé qui commence par `42["auth",{"session":...`. Il contient `"isDemo":1` ;
+   - copie le message **entier** dans `PO_SSID=`.
+   - 🔒 Le SSID donne accès à ton compte : ne le partage jamais.
+
+### Récupération automatique du SSID (par défaut)
+
+Rien à copier : avec `AUTO_SSID=true`, **le bot récupère lui-même le SSID** au démarrage et à chaque reconnexion.
+- La première fois (ou si Pocket Option t'a déconnecté), **une fenêtre Chrome s'ouvre** : connecte-toi
+  (5 minutes max) et le bot continue tout seul. Tu reçois aussi un message 🔑 sur Telegram.
+- Ensuite, tout se fait en arrière-plan, sans fenêtre.
+- Ta session est gardée dans le dossier `.po_profile` (🔒 ne le partage jamais ; ton mot de passe n'est pas stocké).
+- `python ssid_grabber.py` reste disponible pour récupérer un SSID à la main si besoin.
+
+Le bot détecte si le SSID est réel ou démo. S'il est réel, il **refuse de démarrer** tant que `ALLOW_REAL_MONEY=true` n'est pas mis.
+
+## Lancement
+
+```powershell
+.venv\Scripts\python bot.py
+```
+
+Le bot t'envoie « Bot connecté — 🧪 DÉMO ». Il ne trade **pas** tant que tu n'as pas envoyé `/go`.
+
+## Interface graphique
+
+Au lancement, le bot ouvre automatiquement **http://127.0.0.1:8080** dans ton navigateur :
+solde, P&L du jour, taux de réussite comparé au seuil de rentabilité, limites de risque,
+courbe du P&L cumulé, marchés scannés avec leur analyse, positions ouvertes, derniers trades,
+performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / changer la mise.
+
+- Accessible uniquement depuis ton PC (127.0.0.1). Les boutons exigent un jeton secret propre à la session.
+- Rafraîchissement automatique toutes les 2 secondes.
+- Options `.env` : `WEB_PORT=8080`, `OPEN_BROWSER=false` pour ne pas ouvrir le navigateur au démarrage.
+
+## Commandes Telegram
+
+| Commande | Action |
+|---|---|
+| `/go` / `/stop` | démarrer / arrêter le trading auto |
+| `/status` | mode, solde, actif, indicateurs |
+| `/stats` | trades, taux de réussite, P&L du jour |
+| `/stake 2` | changer la mise (≤ MAX_STAKE) |
+| `/marches` | marchés scannés (payout ≥ 92 %) avec RSI, Bollinger, score |
+| `/positions` | positions ouvertes |
+| `/perf` | résultats par marché, par heure et par score (depuis `trades.csv`) |
+| `/appris` | marchés écartés par l'apprentissage |
+| `/asset GBPUSD_otc` | actif des trades manuels |
+| `/call` / `/put` | trade manuel immédiat |
+| `/reset` | lever le verrou après des pertes consécutives |
+
+## Protections intégrées
+
+- Mise plafonnée (`MAX_STAKE`).
+- Arrêt automatique dès que la perte du jour atteint `MAX_DAILY_LOSS` (verrou jusqu'au lendemain).
+- Pause après `MAX_CONSECUTIVE_LOSSES` pertes d'affilée.
+- `MAX_TRADES_PER_DAY` trades au maximum par jour.
+- Le bot ignore le signal si le payout est inférieur à `MIN_PAYOUT`.
+- Au plus `MAX_OPEN_TRADES` positions simultanées, jamais deux sur le même marché, sans martingale.
+- Les positions ouvertes comptent comme pertes potentielles dans la limite journalière.
+
+## Stratégie et apprentissage
+
+- **Confluence** (`strategy.py`) : chaque marché reçoit un score sur 7 (RSI qui sort de survente/surachat,
+  rejet de bande de Bollinger, mèche de rejet, couleur de bougie, tendance de fond). Trade si score ≥ `MIN_SCORE`.
+- **Journal** : chaque trade est écrit dans `trades.csv` (ouvrable dans Excel).
+- **Apprentissage** : un marché avec ≥ `LEARN_MIN_TRADES` trades et moins de `LEARN_MIN_WINRATE` % de réussite
+  n'est plus tradé. Supprimer `trades.csv` remet l'apprentissage à zéro.
+
+## Fichiers
+
+- `bot.py` : commandes Telegram et démarrage
+- `engine.py` : connexion Pocket Option, boucle bougie par bougie, exécution des trades
+- `strategy.py` : indicateurs RSI/EMA et signaux (c'est le fichier à modifier pour changer de stratégie)
+- `risk.py` : limites et statistiques
+- `journal.py` : journal CSV, statistiques, apprentissage par marché
+- `web.py` + `dashboard.html` : interface graphique locale
+- `ssid_grabber.py` : récupération automatique du SSID via Chrome (ou Edge : `BOT_BROWSER=msedge`)
+- `config.py` : lecture du `.env`

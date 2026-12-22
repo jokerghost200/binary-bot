@@ -1,0 +1,79 @@
+"""Journal des trades (trades.csv) + statistiques et filtre adaptatif.
+
+Le filtre "apprend" à partir des résultats passés : un marché qui a
+au moins LEARN_MIN_TRADES trades et un taux de réussite sous
+LEARN_MIN_WINRATE % est mis de côté (le bot ne le trade plus).
+"""
+import csv
+import os
+from collections import defaultdict
+from datetime import datetime
+from typing import Dict, List
+
+FIELDS = [
+    "date", "heure", "mode", "actif", "sens", "mise", "payout", "score",
+    "rsi", "bollinger", "tendance", "resultat", "profit", "trade_id",
+]
+
+
+class Journal:
+    def __init__(self, cfg, path: str = "trades.csv"):
+        self.cfg = cfg
+        self.path = os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
+        self.rows: List[Dict] = []
+        if os.path.exists(self.path):
+            with open(self.path, newline="", encoding="utf-8") as f:
+                self.rows = list(csv.DictReader(f))
+
+    def record(self, row: Dict) -> None:
+        now = datetime.now()
+        row = {"date": now.strftime("%Y-%m-%d"), "heure": now.strftime("%H:%M:%S"), **row}
+        new = not os.path.exists(self.path)
+        with open(self.path, "a", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
+            if new:
+                w.writeheader()
+            w.writerow(row)
+        self.rows.append({k: str(v) for k, v in row.items()})
+
+    # ---------- statistiques ----------
+    def stats_by(self, key: str) -> Dict[str, tuple]:
+        d = defaultdict(lambda: [0, 0, 0.0])
+        for r in self.rows:
+            k = r.get(key, "?")
+            if key == "heure":
+                k = k[:2] + "h"
+            res = r.get("resultat")
+            if res in ("win", "loss"):
+                d[k][1] += 1
+                d[k][0] += res == "win"
+            try:
+                d[k][2] += float(r.get("profit") or 0)
+            except ValueError:
+                pass
+        return {k: (v[0], v[1], v[2]) for k, v in d.items()}
+
+    def blocked_assets(self) -> Dict[str, float]:
+        """Marchés écartés par l'apprentissage : actif -> taux de réussite %."""
+        out = {}
+        for a, (w, n, _) in self.stats_by("actif").items():
+            if n >= self.cfg.learn_min_trades and 100 * w / n < self.cfg.learn_min_winrate:
+                out[a] = 100 * w / n
+        return out
+
+    def global_stats(self) -> str:
+        w = sum(1 for r in self.rows if r.get("resultat") == "win")
+        n = sum(1 for r in self.rows if r.get("resultat") in ("win", "loss"))
+        p = sum(float(r.get("profit") or 0) for r in self.rows)
+        wr = f"{100 * w / n:.1f}%" if n else "—"
+        return f"Total historique : {len(self.rows)} trades, réussite {wr}, P&L {p:+.2f}"
+
+    def report(self, key: str, top: int = 15) -> str:
+        s = self.stats_by(key)
+        if not s:
+            return "Pas encore de trades enregistrés."
+        lines = []
+        for k, (w, n, p) in sorted(s.items(), key=lambda x: -x[1][1])[:top]:
+            wr = f"{100 * w / n:5.1f}%" if n else "   — "
+            lines.append(f"{k:<14} {n:>3} tr  {wr}  {p:+.2f}")
+        return "\n".join(lines)

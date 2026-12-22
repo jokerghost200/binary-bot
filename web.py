@@ -1,0 +1,126 @@
+"""Interface graphique locale : http://127.0.0.1:8080
+
+Le serveur tourne dans le même processus que le bot et n'écoute que sur
+127.0.0.1 (inaccessible depuis Internet). Les actions (démarrer, arrêter…)
+exigent un jeton aléatoire inclus dans la page, pour qu'aucun autre site
+ouvert dans ton navigateur ne puisse piloter le bot.
+"""
+import logging
+import os
+import secrets
+import time
+
+from aiohttp import web
+
+log = logging.getLogger("web")
+TOKEN = secrets.token_urlsafe(24)
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class Dashboard:
+    def __init__(self, engine, settings, host="127.0.0.1", port=8080):
+        self.e = engine
+        self.s = settings
+        self.host, self.port = host, port
+        self._bal = (0.0, None)  # (horodatage, solde)
+        self.runner = None
+
+    async def _balance(self):
+        t, b = self._bal
+        if time.time() - t > 5:
+            try:
+                b = await self.e.balance()
+            except Exception:
+                pass
+            self._bal = (time.time(), b)
+        return self._bal[1]
+
+    # ---------- pages ----------
+    async def index(self, req):
+        with open(os.path.join(HERE, "dashboard.html"), encoding="utf-8") as f:
+            html = f.read().replace("__TOKEN__", TOKEN)
+        return web.Response(text=html, content_type="text/html",
+                            headers={"Cache-Control": "no-store"})
+
+    async def state(self, req):
+        e, s, r = self.e, self.s, self.e.risk
+        r._roll_day()
+        blocked = e.journal.blocked_assets()
+        markets = []
+        for a, p in sorted(e.markets.items(), key=lambda x: (-x[1], x[0])):
+            an = e.analysis.get(a) or {}
+            markets.append({
+                "asset": a, "payout": p, "rsi": an.get("rsi"), "bb": an.get("bb_pos"),
+                "trend": an.get("trend"), "score": an.get("score"),
+                "signal": an.get("direction"), "blocked": a in blocked,
+                "open": a in e.open_trades,
+            })
+        rows = e.journal.rows
+        perf = [{"asset": k, "wins": w, "n": n, "pnl": round(p, 2)}
+                for k, (w, n, p) in sorted(e.journal.stats_by("actif").items(), key=lambda x: -x[1][1])]
+        return web.json_response({
+            "mode": "demo" if e.demo else "reel",
+            "running": e.running,
+            "balance": await self._balance(),
+            "last_info": e.last_info,
+            "connected": e.stale_cycles < 3,
+            "day": {"pnl": round(r.pnl, 2), "trades": r.trades, "wins": r.wins,
+                    "losses": r.losses, "draws": r.draws,
+                    "consec": r.consecutive_losses, "locked": r.locked_reason},
+            "limits": {"max_trades": s.max_trades_per_day, "max_loss": s.max_daily_loss,
+                       "max_consec": s.max_consecutive_losses, "max_open": s.max_open_trades,
+                       "stake": s.stake, "max_stake": s.max_stake, "min_payout": s.min_payout,
+                       "min_score": s.min_score, "expiry": s.expiry, "timeframe": s.timeframe},
+            "open": [{"asset": a, "stake": m} for a, m in e.open_trades.items()],
+            "markets": markets,
+            "trades": rows[-300:],
+            "perf": perf,
+            "server_time": time.time(),
+        })
+
+    # ---------- actions ----------
+    def _auth(self, req):
+        if req.headers.get("X-Token") != TOKEN:
+            raise web.HTTPForbidden(text="jeton invalide")
+
+    async def action(self, req):
+        self._auth(req)
+        name = req.match_info["name"]
+        e, s = self.e, self.s
+        if name == "go":
+            refusal = e.risk.can_trade(s.stake, sum(e.open_trades.values()), len(e.open_trades))
+            if refusal and "positions déjà ouvertes" not in refusal:
+                return web.json_response({"ok": False, "msg": refusal})
+            e.running = True
+            await e.notify("▶️ Trading auto ACTIVÉ depuis l'interface graphique")
+            return web.json_response({"ok": True, "msg": "Trading auto activé"})
+        if name == "stop":
+            e.running = False
+            await e.notify("⏹ Trading auto ARRÊTÉ depuis l'interface graphique")
+            return web.json_response({"ok": True, "msg": "Trading auto arrêté"})
+        if name == "reset":
+            e.risk.reset_lock()
+            return web.json_response({"ok": True, "msg": f"Verrou : {e.risk.locked_reason or 'levé'}"})
+        if name == "stake":
+            try:
+                v = float((await req.json())["stake"])
+                assert 0 < v <= s.max_stake
+            except Exception:
+                return web.json_response({"ok": False, "msg": f"Mise entre 0 et {s.max_stake}"})
+            s.stake = v
+            return web.json_response({"ok": True, "msg": f"Mise réglée à {v}"})
+        raise web.HTTPNotFound()
+
+    async def start(self):
+        app = web.Application()
+        app.router.add_get("/", self.index)
+        app.router.add_get("/api/state", self.state)
+        app.router.add_post("/api/{name}", self.action)
+        self.runner = web.AppRunner(app, access_log=None)
+        await self.runner.setup()
+        await web.TCPSite(self.runner, self.host, self.port).start()
+        log.info("Interface graphique : http://%s:%d", self.host, self.port)
+
+    async def stop(self):
+        if self.runner:
+            await self.runner.cleanup()
