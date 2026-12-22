@@ -1,6 +1,6 @@
 # Bot Algo Trading binaire — Pocket Option + Telegram
 
-Le bot applique une stratégie de retournement RSI sur Pocket Option et se pilote depuis Telegram.
+Le bot applique une stratégie adaptative (retournement en range, suivi en tendance) sur Pocket Option et se pilote depuis Telegram.
 
 > ⚠️ **Avertissement.** Les options binaires sont interdites aux particuliers dans l'UE et sont très risquées.
 > La bibliothèque `BinaryOptionsToolsV2` n'est **pas officielle** : elle peut cesser de fonctionner, et
@@ -87,11 +87,17 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 
 ## Stratégie et apprentissage
 
-- **Confluence** (`strategy.py`) : chaque marché reçoit un score sur 7 (RSI qui sort de survente/surachat,
-  rejet de bande de Bollinger, mèche de rejet, couleur de bougie, tendance de fond). Trade si score ≥ `MIN_SCORE`.
+- **Stratégie adaptative** (`strategy.py`) : à chaque bougie, l'ADX mesure la force de la tendance.
+  - **Range** (ADX < `ADX_TREND`) : on joue le **retournement** (RSI qui sort de survente/surachat,
+    rejet de bande de Bollinger, mèche, couleur de bougie).
+  - **Tendance** (ADX ≥ `ADX_TREND`) : on **suit la tendance** en entrant sur un repli vers l'EMA 9,
+    et on ne parie jamais contre elle.
+  - Chaque marché reçoit un score sur 7 ; trade si score ≥ `MIN_SCORE`.
 - **Journal** : chaque trade est écrit dans `trades.csv` (ouvrable dans Excel).
 - **Apprentissage** : un marché avec ≥ `LEARN_MIN_TRADES` trades et moins de `LEARN_MIN_WINRATE` % de réussite
   n'est plus tradé. Supprimer `trades.csv` remet l'apprentissage à zéro.
+- **Apprentissage des heures** : une heure de la journée avec ≥ `LEARN_HOUR_MIN_TRADES` trades et moins de
+  `LEARN_MIN_WINRATE` % de réussite n'est plus tradée (`LEARN_HOURS=false` pour désactiver).
 
 ## Fichiers
 

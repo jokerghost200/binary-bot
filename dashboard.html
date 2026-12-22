@@ -137,7 +137,7 @@
     <h2>Marchés scannés <span id="mktCount" class="sub"></span></h2>
     <div class="scroll">
       <table>
-        <thead><tr><th>Marché</th><th class="num">Payout</th><th class="num">RSI</th><th class="num">Bollinger</th><th>Tendance</th><th class="num">Score</th><th>Signal</th><th>État</th></tr></thead>
+        <thead><tr><th>Marché</th><th class="num">Payout</th><th class="num">RSI</th><th class="num">Bollinger</th><th>Régime (ADX)</th><th class="num">Score</th><th>Signal</th><th>État</th></tr></thead>
         <tbody id="mkt"></tbody>
       </table>
     </div>
@@ -254,7 +254,8 @@ function render(s) {
   $("mkt").innerHTML = s.markets.length ? s.markets.map(m => {
     const sig = m.signal ? `<span class="tag ${m.signal}">${m.signal === "call" ? "▲ CALL" : "▼ PUT"}</span>` : "";
     const st = m.blocked ? "🧠 écarté" : m.open ? "📍 position ouverte" : "";
-    const tr = m.trend == null ? "—" : m.trend === "up" ? "↑ hausse" : "↓ baisse";
+    const tr = m.regime == null ? "—" : (m.regime === "tendance"
+      ? (m.trend === "up" ? "📈 tendance ↑" : "📉 tendance ↓") : "↔ range") + ` (${fmt(m.adx, 0)})`;
     return `<tr><td>${esc(m.asset)}</td><td class="num">${m.payout} %</td><td class="num">${m.rsi == null ? "—" : fmt(m.rsi, 1)}</td>
       <td class="num">${m.bb == null ? "—" : fmt(m.bb, 2)}</td><td>${tr}</td><td class="num">${m.score ?? "—"}</td><td>${sig}</td><td class="sub">${st}</td></tr>`;
   }).join("") : `<tr><td colspan="8" class="empty">En attente du premier scan (prochaine bougie)…</td></tr>`;

@@ -12,7 +12,7 @@ from typing import Dict, List
 
 FIELDS = [
     "date", "heure", "mode", "actif", "sens", "mise", "payout", "score",
-    "rsi", "bollinger", "tendance", "resultat", "profit", "trade_id",
+    "rsi", "bollinger", "tendance", "regime", "adx", "resultat", "profit", "trade_id",
 ]
 
 
@@ -23,7 +23,14 @@ class Journal:
         self.rows: List[Dict] = []
         if os.path.exists(self.path):
             with open(self.path, newline="", encoding="utf-8") as f:
-                self.rows = list(csv.DictReader(f))
+                reader = csv.DictReader(f)
+                self.rows = list(reader)
+                old_header = reader.fieldnames or []
+            if old_header != FIELDS:           # nouvelles colonnes : on réécrit l'en-tête
+                with open(self.path, "w", newline="", encoding="utf-8") as f:
+                    w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore", restval="")
+                    w.writeheader()
+                    w.writerows(self.rows)
 
     def record(self, row: Dict) -> None:
         now = datetime.now()
@@ -72,6 +79,16 @@ class Journal:
             except ValueError:
                 pass
         out["pnl"] = round(out["pnl"], 2)
+        return out
+
+    def blocked_hours(self) -> Dict[str, float]:
+        """Heures écartées par l'apprentissage : "00h" -> taux de réussite %."""
+        if not self.cfg.learn_hours:
+            return {}
+        out = {}
+        for k, (w, n, _) in self.stats_by("heure").items():
+            if n >= self.cfg.learn_hour_min_trades and 100 * w / n < self.cfg.learn_min_winrate:
+                out[k] = 100 * w / n
         return out
 
     def blocked_assets(self) -> Dict[str, float]:

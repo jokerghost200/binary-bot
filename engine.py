@@ -23,7 +23,7 @@ from risk import RiskManager
 log = logging.getLogger("engine")
 Notify = Callable[..., Awaitable[Optional[int]]]  # (texte HTML, reply_to=id) -> id du message
 
-WARMUP = 30        # bougies chargées au premier passage (minimum utile à la stratégie : 27)
+WARMUP = 40        # bougies chargées au premier passage (minimum utile à la stratégie : 32, ADX)
 REFRESH = 3        # bougies redemandées ensuite à chaque clôture
 KEEP = 120         # bougies gardées en mémoire par marché
 FETCH_TIMEOUT = 25
@@ -337,6 +337,8 @@ class TradingEngine:
         await self._refresh_markets()
         blocked = self.journal.blocked_assets()
         expected = self._last_closed()
+        hour_key = time.strftime("%H") + "h"
+        bad_hour = self.journal.blocked_hours().get(hour_key)
 
         tf_ = self.cfg.timeframe
         warm = [a for a in self.markets if a in self.cache and len(self.cache[a]) >= WARMUP - 3
@@ -362,7 +364,10 @@ class TradingEngine:
             if not an["direction"] or a in blocked or a in self.open_trades:
                 return
             signals += 1
-            if not self.running:
+            if bad_hour is not None:
+                log.info("Signal %s %s ignoré : %s écartée par l'apprentissage (%.0f%% de réussite)",
+                         an["direction"].upper(), a, hour_key, bad_hour)
+            elif not self.running:
                 log.info("Signal %s %s ignoré : trading auto arrêté (/go)", an["direction"].upper(), a)
             elif time.time() > stale_after:
                 late += 1
@@ -438,9 +443,12 @@ class TradingEngine:
                      direction.upper(), asset, stake, payout, an.get("score"), trade_id)
             arrow = "🟢 <b>CALL ⬆️</b>" if direction == "call" else "🔴 <b>PUT ⬇️</b>"
             if an:
-                trend = "haussière ↗" if an.get("trend") == "up" else "baissière ↘"
-                why = (f"🎯 Score <b>{an['score']}/7</b> · RSI {an['rsi']:.0f} · "
-                       f"BB {an['bb_pos']:.2f} · tendance {trend}")
+                if an.get("regime") == "tendance":
+                    mode = "📈 suivi de tendance" if direction == "call" else "📉 suivi de tendance"
+                else:
+                    mode = "↩️ retournement (range)"
+                why = (f"🎯 Score <b>{an['score']}/7</b> · {mode}\n"
+                       f"ADX {an.get('adx', 0):.0f} · RSI {an['rsi']:.0f} · BB {an['bb_pos']:.2f}")
             else:
                 why = "✋ Trade manuel"
             msg_id = await self.notify(
@@ -473,7 +481,9 @@ class TradingEngine:
                 "mise": stake, "payout": payout, "score": an.get("score", ""),
                 "rsi": f"{an['rsi']:.1f}" if an else "",
                 "bollinger": f"{an['bb_pos']:.2f}" if an else "",
-                "tendance": an.get("trend", ""), "resultat": result, "profit": f"{profit:.2f}",
+                "tendance": an.get("trend", ""), "regime": an.get("regime", ""),
+                "adx": f"{an['adx']:.0f}" if an.get("adx") is not None else "",
+                "resultat": result, "profit": f"{profit:.2f}",
                 "trade_id": trade_id,
             })
             log.info("RÉSULTAT %s %s %+.2f | P&L jour %+.2f", asset, result, profit, self.risk.pnl)

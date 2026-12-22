@@ -42,7 +42,7 @@ COMMANDS = [
     ("marches", "🌍 Marchés suivis et analyse"),
     ("positions", "📍 Positions ouvertes"),
     ("perf", "📈 Performance (historique CSV)"),
-    ("appris", "🧠 Marchés écartés"),
+    ("appris", "🧠 Marchés et heures écartés"),
     ("stake", "💵 Changer la mise : /stake 2"),
     ("martingale", "🎲 Martingale : /martingale on|off"),
     ("asset", "🎯 Actif des trades manuels"),
@@ -178,20 +178,22 @@ async def view_marches(e: TradingEngine):
         return ("🌍 Aucun marché scanné pour l'instant.\n<i>Attends la prochaine bougie.</i>",
                 kb(nav("v:marches")))
     blocked = e.journal.blocked_assets()
-    lines = [f"{'Marché':<12}{'%':>3} {'RSI':>4} {'BB':>5} Sc"]
+    lines = [f"{'Marché':<12}{'%':>3} {'RSI':>4} {'ADX':>4} R Sc"]
     for a, p in sorted(e.markets.items(), key=lambda x: (-x[1], x[0])):
         an = e.analysis.get(a)
         tag = " 🧠" if a in blocked else (" 📍" if a in e.open_trades else "")
         if an:
             sig = {"call": "⬆", "put": "⬇"}.get(an["direction"], " ")
-            lines.append(f"{short(a)[:12]:<12}{p:>3} {an['rsi']:>4.0f} {an['bb_pos']:>5.2f} "
-                         f"{an['score']}{sig}{tag}")
+            reg = "T" if an.get("regime") == "tendance" else "R"
+            lines.append(f"{short(a)[:12]:<12}{p:>3} {an['rsi']:>4.0f} {an.get('adx', 0):>4.0f} "
+                         f"{reg} {an['score']}{sig}{tag}")
         else:
             lines.append(f"{short(a)[:12]:<12}{p:>3}  … chargement{tag}")
     text = (
         f"🌍 <b>{len(e.markets)} marchés suivis</b> (payout ≥ {settings.min_payout}%)\n"
         f"<pre>{esc(chr(10).join(lines))}</pre>\n"
-        f"<i>* = OTC · Sc = score/7 · ⬆⬇ signal · 📍 position · 🧠 écarté</i>"
+        f"<i>* = OTC · R = range (retournement) · T = tendance (suivi) · Sc = score/7 · "
+        f"⬆⬇ signal · 📍 position · 🧠 écarté</i>"
     )
     return text, kb(nav("v:marches"))
 
@@ -222,6 +224,7 @@ async def view_perf(e: TradingEngine):
     text = (
         f"📈 <b>Performance</b>\n<i>{esc(j.global_stats())}</i>\n\n"
         f"<b>Par marché</b>\n<pre>{_table(j, 'actif', 12)}</pre>\n"
+        f"<b>Par régime</b>\n<pre>{_table(j, 'regime', 4)}</pre>\n"
         f"<b>Par score</b>\n<pre>{_table(j, 'score', 8)}</pre>\n"
         f"<b>Par heure</b>\n<pre>{_table(j, 'heure', 24)}</pre>"
     )
@@ -229,14 +232,20 @@ async def view_perf(e: TradingEngine):
 
 
 async def view_appris(e: TradingEngine):
+    c = settings
     b = e.journal.blocked_assets()
-    if not b:
-        text = (f"🧠 <b>Aucun marché écarté.</b>\n<i>Un marché est écarté après "
-                f"≥ {settings.learn_min_trades} trades avec moins de "
-                f"{settings.learn_min_winrate:.0f}% de réussite.</i>")
+    hrs = e.journal.blocked_hours()
+    text = f"🧠 <b>Apprentissage</b>\n{SEP}\n<b>Marchés écartés</b>\n"
+    text += ("\n".join(f"• {esc(a)} — {w:.0f}% de réussite" for a, w in sorted(b.items()))
+             if b else f"<i>aucun (il faut ≥ {c.learn_min_trades} trades et < "
+                       f"{c.learn_min_winrate:.0f}% de réussite)</i>")
+    text += "\n\n<b>Heures écartées</b>\n"
+    if not c.learn_hours:
+        text += "<i>apprentissage des heures désactivé (LEARN_HOURS=false)</i>"
     else:
-        rows = "\n".join(f"• <b>{esc(a)}</b> — {w:.0f}% de réussite" for a, w in sorted(b.items()))
-        text = f"🧠 <b>Marchés écartés par l'apprentissage</b>\n{SEP}\n{rows}"
+        text += ("\n".join(f"• {h} — {w:.0f}% de réussite" for h, w in sorted(hrs.items()))
+                 if hrs else f"<i>aucune (il faut ≥ {c.learn_hour_min_trades} trades dans "
+                             f"l'heure et < {c.learn_min_winrate:.0f}% de réussite)</i>")
     return text, kb(nav("v:appris"))
 
 

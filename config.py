@@ -49,6 +49,12 @@ class Settings:
     min_score: int = int(os.getenv("MIN_SCORE", "4"))               # confluence minimum (sur 7)
     learn_min_trades: int = int(os.getenv("LEARN_MIN_TRADES", "15"))
     learn_min_winrate: float = float(os.getenv("LEARN_MIN_WINRATE", "45"))
+    # Apprentissage des heures : une heure de la journée avec au moins LEARN_HOUR_MIN_TRADES
+    # trades et moins de LEARN_MIN_WINRATE % de réussite n'est plus tradée.
+    learn_hours: bool = _bool("LEARN_HOURS", True)
+    learn_hour_min_trades: int = int(os.getenv("LEARN_HOUR_MIN_TRADES", "8"))
+    # Force de tendance (ADX) à partir de laquelle on suit la tendance au lieu de jouer le retournement
+    adx_trend: float = float(os.getenv("ADX_TREND", "25"))
     min_payout: int = int(os.getenv("MIN_PAYOUT", "92"))     # en % — seuls ces marchés sont tradés
     max_markets: int = int(os.getenv("MAX_MARKETS", "10"))   # marchés suivis en même temps
     # Un signal n'est tradé que s'il est détecté dans cette fraction de bougie après sa clôture

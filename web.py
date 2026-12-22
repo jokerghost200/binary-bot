@@ -51,7 +51,7 @@ class Dashboard:
             an = e.analysis.get(a) or {}
             markets.append({
                 "asset": a, "payout": p, "rsi": an.get("rsi"), "bb": an.get("bb_pos"),
-                "trend": an.get("trend"), "score": an.get("score"),
+                "trend": an.get("trend"), "regime": an.get("regime"), "adx": an.get("adx"), "score": an.get("score"),
                 "signal": an.get("direction"), "blocked": a in blocked,
                 "open": a in e.open_trades,
             })
