@@ -5,9 +5,13 @@ positions…), on note le prix à la clôture de la bougie du signal, puis le pr
 1, 2, 3 et 5 minutes plus tard. On sait ainsi quelle durée de trade aurait
 gagné, par régime (range / tendance) et selon que le signal était filtré ou non.
 
+Durées en SECONDES (5, 15, 30 s) : mesurées sur les ticks (prix seconde par
+seconde), à partir du prix au moment exact où le bot a détecté le signal, donc
+au plus près d'une vraie entrée.
+
 C'est une ESTIMATION : l'entrée réelle se fait quelques secondes après la
 clôture, au prix du moment. Mais l'estimation est la même pour toutes les
-durées, donc la comparaison entre durées est juste.
+durées en minutes, donc la comparaison entre elles est juste.
 
 Les signaux résolus sont écrits dans signals.csv.
 """
@@ -18,9 +22,12 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-HORIZONS = (1, 2, 3, 5)          # minutes
+HORIZONS = (1, 2, 3, 5)          # minutes (bougies)
+SECONDS = (5, 15, 30)            # secondes (ticks)
+# colonnes de résultat, dans l'ordre d'affichage : (clé CSV, libellé)
+COLS = [(f"s{s}", f"{s}s") for s in SECONDS] + [(f"r{h}", f"{h}min") for h in HORIZONS]
 FIELDS = ["date", "heure", "actif", "sens", "regime", "fond", "score", "adx", "statut", "prix"] + \
-         [f"r{h}" for h in HORIZONS]
+         [k for k, _ in COLS]
 
 
 def _res(entry: float, exit_: float, direction: str) -> str:
@@ -38,7 +45,14 @@ class Shadow:
         self.rows: List[Dict] = []
         if os.path.exists(self.path):
             with open(self.path, newline="", encoding="utf-8") as f:
-                self.rows = list(csv.DictReader(f))
+                reader = csv.DictReader(f)
+                self.rows = list(reader)
+                header = reader.fieldnames or []
+            if header != FIELDS:                 # nouvelles colonnes : on réécrit l'en-tête
+                with open(self.path, "w", newline="", encoding="utf-8") as f:
+                    w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore", restval="")
+                    w.writeheader()
+                    w.writerows(self.rows)
 
     def add(self, asset: str, an: Dict, candle_time: int, price: float, statut: str) -> None:
         """Enregistre un signal. candle_time = début de la bougie du signal (déjà clôturée)."""
@@ -48,13 +62,41 @@ class Shadow:
             return
         now = datetime.now()
         self.pending.append({
-            "t": candle_time, "created": time.time(),
+            "t": candle_time, "created": time.time(), "detect": time.time(), "sec_done": False,
             "date": now.strftime("%Y-%m-%d"), "heure": now.strftime("%H:%M:%S"),
             "actif": asset, "sens": an["raw_direction"], "regime": an.get("regime", ""),
             "fond": an.get("htf") or "", "score": an.get("score", ""),
             "adx": f"{an['adx']:.0f}" if an.get("adx") is not None else "",
             "statut": statut, "prix": price,
         })
+
+    def apply_ticks(self, asset: str, candle_time: int, ticks) -> None:
+        """Résultats en secondes à partir des ticks [(horodatage, prix), …]."""
+        p = next((x for x in self.pending if x["actif"] == asset and x["t"] == candle_time), None)
+        if p is None:
+            return
+        p["sec_done"] = True
+        pts = []
+        for ts, price in ticks or []:
+            ts = float(ts)
+            pts.append((ts / 1000 if ts > 1e12 else ts, float(price)))   # ms -> s si besoin
+        pts.sort()
+
+        def at(t):                      # dernier prix connu à l'instant t
+            last = None
+            for ts, price in pts:
+                if ts > t:
+                    break
+                last = price
+            return last
+
+        entry = at(p["detect"])
+        if entry is None or not pts or pts[-1][0] < p["detect"] + max(SECONDS):
+            return                      # ticks insuffisants : on laisse vide
+        for s in SECONDS:
+            exit_ = at(p["detect"] + s)
+            if exit_ is not None:
+                p[f"s{s}"] = _res(entry, exit_, p["sens"])
 
     def set_statut(self, asset: str, candle_time: int, statut: str) -> None:
         for p in self.pending:
@@ -73,7 +115,7 @@ class Shadow:
                 candle = c.get(p["t"] + h * tf)
                 if candle is not None:
                     p[k] = _res(p["prix"], float(candle["close"]), p["sens"])
-            complete = all(f"r{h}" in p for h in HORIZONS)
+            complete = all(f"r{h}" in p for h in HORIZONS) and p["sec_done"]
             expired = time.time() - p["created"] > (max(HORIZONS) + 6) * tf
             if complete or expired:
                 done.append(p)
@@ -96,7 +138,7 @@ class Shadow:
         """{groupe: {horizon: (gagnés, décidés)}} sur les `days` derniers jours.
         only='passe' : signaux qui ont passé les filtres ; 'filtre' : signaux filtrés."""
         since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
-        out: Dict[str, Dict[int, list]] = defaultdict(lambda: {h: [0, 0] for h in HORIZONS})
+        out: Dict[str, Dict[str, list]] = defaultdict(lambda: {lbl: [0, 0] for _, lbl in COLS})
         for r in self.rows:
             if r.get("date", "") < since:
                 continue
@@ -104,16 +146,16 @@ class Shadow:
             if only == "passe" and filtered or only == "filtre" and not filtered:
                 continue
             g = r.get(group) or "?"
-            for h in HORIZONS:
-                v = r.get(f"r{h}")
+            for key, lbl in COLS:
+                v = r.get(key)
                 if v in ("win", "loss"):
-                    out[g][h][1] += 1
-                    out[g][h][0] += v == "win"
+                    out[g][lbl][1] += 1
+                    out[g][lbl][0] += v == "win"
         return {g: {h: tuple(v) for h, v in d.items()} for g, d in out.items()}
 
-    def best_expiry(self, regime: str, min_n: int = 100, days: int = 7) -> Optional[int]:
-        """Durée (minutes) qui gagne le plus pour un régime, si l'échantillon est
-        suffisant et au-dessus du seuil de rentabilité. None sinon."""
+    def best_expiry(self, regime: str, min_n: int = 100, days: int = 7) -> Optional[str]:
+        """Durée (libellé : '15s', '3min'…) qui gagne le plus pour un régime, si
+        l'échantillon est suffisant et au-dessus du seuil de rentabilité. None sinon."""
         d = self.stats(days, "regime", only="passe").get(regime)
         if not d:
             return None
@@ -132,8 +174,8 @@ class Shadow:
             if reg in passe:
                 out.append({"label": label, "cells": passe[reg]})
         filt = self.stats(days, "regime", only="filtre")
-        allf = {h: (sum(d[h][0] for d in filt.values()), sum(d[h][1] for d in filt.values()))
-                for h in HORIZONS}
+        allf = {lbl: (sum(d[lbl][0] for d in filt.values()), sum(d[lbl][1] for d in filt.values()))
+                for _, lbl in COLS}
         if any(n for _, n in allf.values()):
             out.append({"label": "Signaux filtrés", "cells": allf})
         return out

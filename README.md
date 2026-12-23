@@ -67,7 +67,7 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 | `/stats` | trades, taux de réussite, P&L du jour |
 | `/jour 22/12` | gains et pertes d'une date précise (`/jour hier`, `/jour 22/12/2026`) |
 | `/historique` | bilan jour par jour |
-| `/virtuel` | suivi virtuel : quelle durée de trade (1, 2, 3, 5 min) aurait gagné |
+| `/virtuel` | suivi virtuel : quelle durée de trade (5, 15, 30 s ; 1, 2, 3, 5 min) aurait gagné |
 | `/stake 2` | changer la mise (≤ MAX_STAKE) |
 | `/martingale on\|off\|reset` | martingale : mise ×2 après une perte (3 paliers max) |
 | `/marches` | marchés scannés (payout ≥ 92 %) avec RSI, Bollinger, score |
@@ -102,7 +102,7 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 - **Martingale** : un seul trade à la fois dès qu'un palier est en cours ; le palier suivant dépend
   du palier du trade perdu (deux pertes simultanées ne font monter que d'un palier).
 - **Journal** : chaque trade est écrit dans `trades.csv` (ouvrable dans Excel).
-- **Suivi virtuel** (`shadow.py`) : chaque signal, tradé ou non, est suivi 1, 2, 3 et 5 minutes après la
+- **Suivi virtuel** (`shadow.py`) : chaque signal, tradé ou non, est suivi 5, 15, 30 s (ticks) et 1, 2, 3, 5 min après la
   clôture de sa bougie, sans argent engagé. Résultats dans `signals.csv`, `/virtuel` et l'interface : ils
   servent à choisir la meilleure durée de trade et à vérifier que les filtres écartent de mauvais signaux.
 - **Apprentissage** : un marché avec ≥ `LEARN_MIN_TRADES` trades et moins de `LEARN_MIN_WINRATE` % de réussite

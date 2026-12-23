@@ -183,11 +183,11 @@
   <section class="card" style="margin-bottom:14px">
     <h2>Suivi virtuel — quelle durée de trade gagne ? <span class="sub" id="vCount"></span></h2>
     <table>
-      <thead><tr><th>Signaux</th><th class="num">1 min</th><th class="num">2 min</th><th class="num">3 min</th><th class="num">5 min</th></tr></thead>
+      <thead><tr id="virtHead"><th>Signaux</th></tr></thead>
       <tbody id="virt"></tbody>
     </table>
-    <div class="sub" style="margin-top:8px">Estimation sur tous les signaux des 7 derniers jours, tradés ou non (prix à la clôture de la bougie du signal,
-      puis 1, 2, 3 et 5 min après). En vert : au-dessus du seuil de rentabilité. Fiable à partir d'environ 100 signaux par ligne.</div>
+    <div class="sub" style="margin-top:8px">Estimation sur tous les signaux des 7 derniers jours, tradés ou non (secondes : prix au moment de la détection
+      puis 5, 15 et 30 s après, d'après les ticks ; minutes : prix à la clôture de la bougie du signal puis 1, 2, 3 et 5 min après). En vert : au-dessus du seuil de rentabilité. Fiable à partir d'environ 100 signaux par ligne.</div>
   </section>
 
   <section class="card" style="margin-bottom:14px">
@@ -336,10 +336,12 @@ function render(s) {
   }).join("") : `<tr><td colspan="6" class="empty">Aucun trade enregistré.</td></tr>`;
   const V = s.virtual;
   $("vCount").textContent = `— ${V.count} signaux enregistrés, ${V.pending} en cours de suivi`;
-  $("virt").innerHTML = V.rows.length ? V.rows.map(r => `<tr><td>${esc(r.label)}</td>` + ["1", "2", "3", "5"].map(h => {
+  const VC = ["5s", "15s", "30s", "1min", "2min", "3min", "5min"];
+  $("virtHead").innerHTML = "<th>Signaux</th>" + VC.map(c => `<th class="num">${c.replace("min", " min").replace("s", " s")}</th>`).join("");
+  $("virt").innerHTML = V.rows.length ? V.rows.map(r => `<tr><td>${esc(r.label)}</td>` + VC.map(h => {
     const [w, n] = r.cells[h] || [0, 0], p = n ? 100 * w / n : null;
     return `<td class="num ${p == null ? "" : p >= be ? "up" : "down"}">${p == null ? "—" : fmt(p, 1) + " %"} <span class="sub">(${n})</span></td>`;
-  }).join("") + "</tr>").join("") : `<tr><td colspan="5" class="empty">Les premiers résultats arrivent environ 6 minutes après le premier signal.</td></tr>`;
+  }).join("") + "</tr>").join("") : `<tr><td colspan="8" class="empty">Les premiers résultats arrivent environ 6 minutes après le premier signal.</td></tr>`;
   document.querySelectorAll("#days tr.pick").forEach(r => r.onclick = () => setDay(r.dataset.d));
 
   $("perf").innerHTML = s.perf.length ? s.perf.map(p => {

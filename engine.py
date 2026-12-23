@@ -277,6 +277,16 @@ class TradingEngine:
                 self.cache.pop(a, None)
                 self.analysis.pop(a, None)
 
+    async def _shadow_ticks(self, asset: str, candle_time: int) -> None:
+        """Suivi virtuel en secondes : 35 s après le signal, on lit les ticks du marché."""
+        await asyncio.sleep(35)
+        ticks = None
+        try:
+            ticks = await asyncio.wait_for(self.client.ticks(asset, 90), 25)
+        except Exception as e:
+            log.debug("Suivi virtuel %s : ticks indisponibles (%s)", asset, type(e).__name__)
+        self.shadow.apply_ticks(asset, candle_time, ticks)
+
     def _merge(self, asset: str, candles) -> bool:
         if not candles:
             return False
@@ -383,6 +393,7 @@ class TradingEngine:
                           else "non pris")
                 if price is not None:
                     self.shadow.add(a, an, expected, price, statut)
+                    asyncio.create_task(self._shadow_ticks(a, expected))
             if an.get("blocked"):
                 log.info("Signal %s filtré : %s", a, an["blocked"])
             if not an["direction"] or a in blocked or a in self.open_trades:

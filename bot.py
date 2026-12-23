@@ -343,14 +343,16 @@ async def view_virtuel(e: TradingEngine):
     if not rows:
         text += "\n<i>Les premiers résultats arrivent environ 6 minutes après le premier signal.</i>"
     else:
-        lines = [f"{'':<9}{'1min':>6}{'2min':>6}{'3min':>6}{'5min':>6}"]
-        for r in rows:
-            name = {"Range (retournement)": "Range", "Tendance (suivi)": "Tendance",
-                    "Signaux filtrés": "Filtrés"}.get(r["label"], r["label"])[:9]
-            cells = "".join(f"{(f'{100 * w / n:.0f}%' if n else '—'):>6}" for w, n in r["cells"].values())
-            ns = "".join(f"{n:>6}" for _, n in r["cells"].values())
-            lines.append(f"{name:<9}{cells}")
-            lines.append(f"{'  (nb)':<9}{ns}")
+        names = {"Range (retournement)": "Range", "Tendance (suivi)": "Tendance",
+                 "Signaux filtrés": "Filtrés"}
+        lines = []
+        for cols in (("5s", "15s", "30s"), ("1min", "2min", "3min", "5min")):
+            lines.append(f"{'':<9}" + "".join(f"{c:>6}" for c in cols))
+            for r in rows:
+                cells = "".join(f"{(f'{100 * r['cells'][c][0] / n:.0f}%' if (n := r['cells'][c][1]) else '—'):>6}" for c in cols)
+                lines.append(f"{names.get(r['label'], r['label'])[:9]:<9}{cells}")
+                lines.append(f"{'  (nb)':<9}" + "".join(f"{r['cells'][c][1]:>6}" for c in cols))
+            lines.append("")
         text += (f"\n<pre>{esc(chr(10).join(lines))}</pre>\n"
                  f"<i>Rentable au-dessus de {be:.1f} %. Fiable à partir d'environ 100 signaux "
                  f"par case. « Filtrés » montre si les filtres écartent bien de mauvais signaux.</i>")
