@@ -86,6 +86,10 @@ class Dashboard:
             "markets": markets,
             "trades": j.rows_on(day),
             "perf": perf,
+            "virtual": {"rows": [{"label": r["label"],
+                                  "cells": {str(h): list(v) for h, v in r["cells"].items()}}
+                                 for r in e.shadow.table(7)],
+                        "count": e.shadow.count(7), "pending": len(e.shadow.pending)},
             "server_time": time.time(),
         })
 

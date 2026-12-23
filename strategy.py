@@ -195,6 +195,7 @@ def analyze(candles: List[Dict], cfg) -> Optional[Dict]:
         direction = "put"
 
     # ---- filtres : un signal qui ne les passe pas est annulé, avec la raison
+    raw_direction = direction            # sens avant filtres (pour le suivi virtuel)
     blocked = None
     if direction:
         if atr_ticks < cfg.min_atr_ticks:
@@ -214,6 +215,7 @@ def analyze(candles: List[Dict], cfg) -> Optional[Dict]:
     pos = (cl[-1] - bb_now[0]) / ((bb_now[2] - bb_now[0]) or 1e-12)  # 0 = bande basse, 1 = haute
     return {
         "direction": direction,
+        "raw_direction": raw_direction,
         "score": score,
         "rsi": last_rsi,
         "bb_pos": pos,

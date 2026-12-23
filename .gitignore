@@ -3,5 +3,6 @@
 __pycache__/
 .po_profile/
 trades.csv
+signals.csv
 bot.log
 *.log

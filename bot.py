@@ -44,6 +44,7 @@ COMMANDS = [
     ("perf", "📈 Performance (historique CSV)"),
     ("jour", "📅 Gains/pertes d'une date : /jour 22/12"),
     ("historique", "🗓 Bilan jour par jour"),
+    ("virtuel", "🔬 Suivi virtuel : quelle durée gagne"),
     ("appris", "🧠 Marchés et heures écartés"),
     ("stake", "💵 Changer la mise : /stake 2"),
     ("martingale", "🎲 Martingale : /martingale on|off"),
@@ -143,6 +144,7 @@ async def view_menu(e: TradingEngine):
         [("📊 Stats", "v:stats"), ("🌍 Marchés", "v:marches")],
         [("📍 Positions", "v:positions"), ("📈 Perf", "v:perf")],
         [("📅 Par date", "v:historique"), ("🧠 Appris", "v:appris")],
+        [("🔬 Suivi virtuel", "v:virtuel")],
         [("❓ Aide", "v:help")],
     ]
     if r.locked_reason and "journalière" not in r.locked_reason:
@@ -332,10 +334,33 @@ async def view_historique(e: TradingEngine):
     return text, kb(*rows, [("⬅️ Menu", "v:menu")])
 
 
+async def view_virtuel(e: TradingEngine):
+    sh = e.shadow
+    rows = sh.table(7)
+    be = 100 / (1 + settings.min_payout / 100)
+    text = (f"🔬 <b>Suivi virtuel — 7 derniers jours</b>\n{SEP}\n"
+            f"{sh.count(7)} signaux enregistrés · {len(sh.pending)} en cours de suivi\n")
+    if not rows:
+        text += "\n<i>Les premiers résultats arrivent environ 6 minutes après le premier signal.</i>"
+    else:
+        lines = [f"{'':<9}{'1min':>6}{'2min':>6}{'3min':>6}{'5min':>6}"]
+        for r in rows:
+            name = {"Range (retournement)": "Range", "Tendance (suivi)": "Tendance",
+                    "Signaux filtrés": "Filtrés"}.get(r["label"], r["label"])[:9]
+            cells = "".join(f"{(f'{100 * w / n:.0f}%' if n else '—'):>6}" for w, n in r["cells"].values())
+            ns = "".join(f"{n:>6}" for _, n in r["cells"].values())
+            lines.append(f"{name:<9}{cells}")
+            lines.append(f"{'  (nb)':<9}{ns}")
+        text += (f"\n<pre>{esc(chr(10).join(lines))}</pre>\n"
+                 f"<i>Rentable au-dessus de {be:.1f} %. Fiable à partir d'environ 100 signaux "
+                 f"par case. « Filtrés » montre si les filtres écartent bien de mauvais signaux.</i>")
+    return text, kb(nav("v:virtuel"))
+
+
 VIEWS = {
     "menu": view_menu, "stats": view_stats, "marches": view_marches,
     "positions": view_positions, "perf": view_perf, "appris": view_appris, "help": view_help,
-    "historique": view_historique,
+    "historique": view_historique, "virtuel": view_virtuel,
 }
 
 
@@ -447,6 +472,10 @@ async def cmd_jour(update: Update, ctx):
             "<code>/jour hier</code> · <code>/jour</code> (aujourd'hui)")
     text, markup = await view_day(eng(ctx), day)
     await update.message.reply_text(text, reply_markup=markup)
+
+
+async def cmd_virtuel(update: Update, ctx):
+    await send_view(update, ctx, "virtuel")
 
 
 async def cmd_historique(update: Update, ctx):
@@ -573,7 +602,8 @@ def main() -> None:
         "status": cmd_status, "stats": cmd_stats, "stake": cmd_stake,
         "asset": cmd_asset, "marches": cmd_marches, "positions": cmd_positions,
         "perf": cmd_perf, "appris": cmd_appris, "martingale": cmd_martingale,
-        "jour": cmd_jour, "historique": cmd_historique, "call": cmd_call, "put": cmd_put, "reset": cmd_reset,
+        "jour": cmd_jour, "historique": cmd_historique,
+        "virtuel": cmd_virtuel, "call": cmd_call, "put": cmd_put, "reset": cmd_reset,
     }.items():
         app.add_handler(CommandHandler(name, fn, filters=ADMIN))
     app.add_handler(CallbackQueryHandler(on_button))

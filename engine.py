@@ -18,6 +18,7 @@ from BinaryOptionsToolsV2.pocketoption import PocketOptionAsync
 
 import strategy
 from journal import Journal
+from shadow import Shadow
 from risk import RiskManager
 
 log = logging.getLogger("engine")
@@ -36,7 +37,8 @@ class TradingEngine:
         self.notify = notify
         self.risk = RiskManager(cfg)
         self.journal = Journal(cfg)
-        self.risk.restore(self.journal.rows)            # compteurs du jour conservés au redémarrage
+        self.risk.restore(self.journal.rows)
+        self.shadow = Shadow(cfg)                       # suivi virtuel de tous les signaux            # compteurs du jour conservés au redémarrage
         self.client: Optional[PocketOptionAsync] = None
         self.running = False                           # trading auto actif ?
         self.demo = True
@@ -369,6 +371,18 @@ class TradingEngine:
             if not an:
                 return
             self.analysis[a] = an
+            # suivi virtuel : chaque signal est noté avec ce qu'il est devenu
+            if an.get("raw_direction"):
+                price = float(self.cache[a][expected]["close"]) if expected in self.cache[a] else None
+                statut = ("filtré : " + an["blocked"] if an.get("blocked")
+                          else "marché écarté" if a in blocked
+                          else "position déjà ouverte" if a in self.open_trades
+                          else "heure écartée" if bad_hour is not None
+                          else "auto arrêté" if not self.running
+                          else "trop tardif" if time.time() > stale_after
+                          else "non pris")
+                if price is not None:
+                    self.shadow.add(a, an, expected, price, statut)
             if an.get("blocked"):
                 log.info("Signal %s filtré : %s", a, an["blocked"])
             if not an["direction"] or a in blocked or a in self.open_trades:
@@ -385,6 +399,8 @@ class TradingEngine:
                          an["direction"].upper(), a, time.time() - candle_close)
             else:
                 await self._try_trade(a, an)
+                if a in self.open_trades:
+                    self.shadow.set_statut(a, expected, "tradé")
 
         # marchés déjà chargés d'abord (requêtes courtes), puis chargement des autres
         tasks = self._fetch(warm, REFRESH, on_ready) + self._fetch(cold, WARMUP, on_ready)
@@ -394,6 +410,10 @@ class TradingEngine:
                 log.info("%d/%d marché(s) en retard, gardés pour le scan suivant",
                          len(pending), len(tasks))
         scan_open = False
+        try:
+            self.shadow.resolve(self.cache, tf)
+        except Exception:
+            log.exception("Suivi virtuel : erreur")
 
         loaded = sum(1 for a in self.markets if a in self.cache)
         self.last_info = (
