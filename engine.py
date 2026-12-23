@@ -498,7 +498,13 @@ class TradingEngine:
                     "Pocket Option.</i>", reply_to=msg_id)
                 return
             result, profit = got
+            # Mise à jour de l'état AVANT toute attente (envoi Telegram…) : sinon un signal
+            # arrivant pendant l'envoi utiliserait une mise de martingale périmée.
             self.risk.record(result, profit)
+            if result == "loss" and c.cooldown_after_loss > 0:
+                self.cooldown[asset] = time.time() + c.cooldown_after_loss * 60
+            mg_msg = self._martingale_update(result, level)
+            self.open_trades.pop(asset, None)
             self.journal.record({
                 "mode": "demo" if self.demo else "reel", "actif": asset, "sens": direction,
                 "mise": stake, "payout": payout, "score": an.get("score", ""),
@@ -520,9 +526,6 @@ class TradingEngine:
                 f"📊 Jour : <b>{r.pnl:+.2f}</b> · {r.wins}✅ {r.losses}❌ · réussite {wr}",
                 reply_to=msg_id,
             )
-            if result == "loss" and c.cooldown_after_loss > 0:
-                self.cooldown[asset] = time.time() + c.cooldown_after_loss * 60
-            mg_msg = self._martingale_update(result, level)
             if mg_msg:
                 await self.notify(mg_msg)
             blocked = self.journal.blocked_assets()

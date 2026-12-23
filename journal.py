@@ -120,12 +120,21 @@ class Journal:
         out["pnl"] = round(out["pnl"], 2)
         return out
 
+    def _recent(self, key: str) -> Dict[str, tuple]:
+        """stats_by limité aux LEARN_DAYS derniers jours (fenêtre de l'apprentissage)."""
+        since = (datetime.now() - timedelta(days=self.cfg.learn_days)).strftime("%Y-%m-%d")
+        saved, self.rows = self.rows, [r for r in self.rows if r.get("date", "") >= since]
+        try:
+            return self.stats_by(key)
+        finally:
+            self.rows = saved
+
     def blocked_hours(self) -> Dict[str, float]:
         """Heures écartées par l'apprentissage : "00h" -> taux de réussite %."""
         if not self.cfg.learn_hours:
             return {}
         out = {}
-        for k, (w, n, _) in self.stats_by("heure").items():
+        for k, (w, n, _) in self._recent("heure").items():
             if n >= self.cfg.learn_hour_min_trades and 100 * w / n < self.cfg.learn_min_winrate:
                 out[k] = 100 * w / n
         return out
@@ -133,7 +142,7 @@ class Journal:
     def blocked_assets(self) -> Dict[str, float]:
         """Marchés écartés par l'apprentissage : actif -> taux de réussite %."""
         out = {}
-        for a, (w, n, _) in self.stats_by("actif").items():
+        for a, (w, n, _) in self._recent("actif").items():
             if n >= self.cfg.learn_min_trades and 100 * w / n < self.cfg.learn_min_winrate:
                 out[a] = 100 * w / n
         return out

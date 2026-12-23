@@ -56,6 +56,9 @@ class Settings:
     learn_min_winrate: float = float(os.getenv("LEARN_MIN_WINRATE", "45"))
     # Apprentissage des heures : une heure de la journée avec au moins LEARN_HOUR_MIN_TRADES
     # trades et moins de LEARN_MIN_WINRATE % de réussite n'est plus tradée.
+    # L'apprentissage ne regarde que les LEARN_DAYS derniers jours : un marché ou une heure
+    # écartés redeviennent jouables quand leurs mauvais résultats vieillissent.
+    learn_days: int = int(os.getenv("LEARN_DAYS", "7"))
     learn_hours: bool = _bool("LEARN_HOURS", True)
     learn_hour_min_trades: int = int(os.getenv("LEARN_HOUR_MIN_TRADES", "8"))
     # Force de tendance (ADX) à partir de laquelle on suit la tendance au lieu de jouer le retournement
