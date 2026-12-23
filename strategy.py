@@ -24,6 +24,15 @@ TENDANCE — reprise après repli (pour un CALL en tendance haussière) :
   +1  la tendance accélère (ADX en hausse)
   Déclencheur obligatoire : le repli/rebond sur l'EMA 9.
 
+FILTRES (un signal qui ne les passe pas est ignoré, la raison est affichée) :
+  • Tendance de fond : EMA 50 en 1 min (≈ tendance en 5 min). On ne joue pas un
+    retournement à l'achat si le fond baisse, et on ne suit une tendance que si
+    le fond va dans le même sens. (HTF_FILTER)
+  • Marché trop plat : si une bougie moyenne (ATR) ne fait que quelques « pas »
+    de prix, le marché ne bouge pas vraiment (ex. devises à cours fixe) et les
+    indicateurs lisent du bruit. (MIN_ATR_TICKS)
+  • Pas d'achat en surachat (RSI > 70) ni de vente en survente (RSI < 30) en tendance.
+
 C'est une base, PAS une stratégie gagnante garantie : le CSV des trades (colonne
 « regime ») sert à mesurer chaque méthode séparément.
 """
@@ -100,6 +109,12 @@ def adx(h: List[float], l: List[float], c: List[float], period: int = 14):
     return adx_v, pdi, mdi
 
 
+def price_step(values: List[float]) -> float:
+    """Plus petit écart de prix observé (≈ le « pas » de cotation du marché)."""
+    steps = [abs(b - a) for a, b in zip(values[:-1], values[1:]) if abs(b - a) > 1e-12]
+    return min(steps) if steps else 0.0
+
+
 def analyze(candles: List[Dict], cfg) -> Optional[Dict]:
     """Analyse des bougies (ancienne -> récente). Retourne un dict avec
     direction ('call'/'put'/None), score, régime et valeurs des indicateurs."""
@@ -127,6 +142,23 @@ def analyze(candles: List[Dict], cfg) -> Optional[Dict]:
     upper_wick = (h[-1] - body_top) / rng
     green = cl[-1] > o[-1]
     red = cl[-1] < o[-1]
+
+    # ---- tendance de fond (EMA 50 en 1 min) : None si pas encore assez de bougies
+    htf = None
+    if len(cl) >= 60:
+        e50 = ema(cl, 50)
+        if e50[-1] > e50[-10] and cl[-1] > e50[-1]:
+            htf = "up"
+        elif e50[-1] < e50[-10] and cl[-1] < e50[-1]:
+            htf = "down"
+        else:
+            htf = "flat"
+
+    # ---- marché trop plat ? (ATR exprimé en « pas » de prix)
+    tr_ = [max(h[i] - l[i], abs(h[i] - cl[i - 1]), abs(l[i] - cl[i - 1])) for i in range(len(cl) - 14, len(cl))]
+    atr = sum(tr_) / len(tr_)
+    step = price_step(h[-30:] + l[-30:] + cl[-30:]) or 1e-12
+    atr_ticks = atr / step
 
     trending = adx_now >= cfg.adx_trend
     call = put = 0
@@ -162,6 +194,23 @@ def analyze(candles: List[Dict], cfg) -> Optional[Dict]:
     elif put > call and put_trig and put >= cfg.min_score:
         direction = "put"
 
+    # ---- filtres : un signal qui ne les passe pas est annulé, avec la raison
+    blocked = None
+    if direction:
+        if atr_ticks < cfg.min_atr_ticks:
+            blocked = f"marché trop plat (bougie moyenne = {atr_ticks:.1f} pas de prix)"
+        elif trending and direction == "call" and last_rsi > 70:
+            blocked = f"achat en surachat (RSI {last_rsi:.0f})"
+        elif trending and direction == "put" and last_rsi < 30:
+            blocked = f"vente en survente (RSI {last_rsi:.0f})"
+        elif cfg.htf_filter and htf is not None:
+            if trending and htf != ("up" if direction == "call" else "down"):
+                blocked = "tendance de fond pas dans le même sens"
+            elif not trending and htf == ("down" if direction == "call" else "up"):
+                blocked = "retournement contre la tendance de fond"
+    if blocked:
+        direction = None
+
     pos = (cl[-1] - bb_now[0]) / ((bb_now[2] - bb_now[0]) or 1e-12)  # 0 = bande basse, 1 = haute
     return {
         "direction": direction,
@@ -170,6 +219,9 @@ def analyze(candles: List[Dict], cfg) -> Optional[Dict]:
         "bb_pos": pos,
         "adx": adx_now,
         "regime": "tendance" if trending else "range",
+        "htf": htf,
+        "atr_ticks": atr_ticks,
+        "blocked": blocked,
         "trend": "up" if slope > 0 else "down",
     }
 

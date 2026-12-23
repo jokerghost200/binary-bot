@@ -95,6 +95,11 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
   - **Tendance** (ADX ≥ `ADX_TREND`) : on **suit la tendance** en entrant sur un repli vers l'EMA 9,
     et on ne parie jamais contre elle.
   - Chaque marché reçoit un score sur 7 ; trade si score ≥ `MIN_SCORE`.
+- **Filtres** : pas de trade contre la tendance de fond (EMA 50, `HTF_FILTER`), pas de trade sur un
+  marché trop plat (`MIN_ATR_TICKS`), pas d'achat en surachat ni de vente en survente en tendance,
+  pause de `COOLDOWN_AFTER_LOSS` minutes sur un marché après une perte.
+- **Martingale** : un seul trade à la fois dès qu'un palier est en cours ; le palier suivant dépend
+  du palier du trade perdu (deux pertes simultanées ne font monter que d'un palier).
 - **Journal** : chaque trade est écrit dans `trades.csv` (ouvrable dans Excel).
 - **Apprentissage** : un marché avec ≥ `LEARN_MIN_TRADES` trades et moins de `LEARN_MIN_WINRATE` % de réussite
   n'est plus tradé. Supprimer `trades.csv` remet l'apprentissage à zéro.

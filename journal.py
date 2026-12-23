@@ -12,7 +12,7 @@ from typing import Dict, List
 
 FIELDS = [
     "date", "heure", "mode", "actif", "sens", "mise", "payout", "score",
-    "rsi", "bollinger", "tendance", "regime", "adx", "resultat", "profit", "trade_id",
+    "rsi", "bollinger", "tendance", "regime", "adx", "fond", "resultat", "profit", "trade_id",
 ]
 
 

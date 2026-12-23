@@ -23,7 +23,7 @@ from risk import RiskManager
 log = logging.getLogger("engine")
 Notify = Callable[..., Awaitable[Optional[int]]]  # (texte HTML, reply_to=id) -> id du message
 
-WARMUP = 40        # bougies chargées au premier passage (minimum utile à la stratégie : 32, ADX)
+WARMUP = 60        # bougies chargées au premier passage (EMA 50 de la tendance de fond)
 REFRESH = 3        # bougies redemandées ensuite à chaque clôture
 KEEP = 120         # bougies gardées en mémoire par marché
 FETCH_TIMEOUT = 25
@@ -50,6 +50,7 @@ class TradingEngine:
         self.dead_notified = False
         self._trade_lock = asyncio.Lock()
         self.mg_level = 0                              # palier de martingale (0 = mise de base)
+        self.cooldown: Dict[str, float] = {}           # actif -> fin de la pause après une perte
         self._inflight: set = set()                   # marchés dont les bougies sont en cours de lecture
 
     @property
@@ -174,20 +175,26 @@ class TradingEngine:
             return c.stake
         return min(round(c.stake * c.martingale_factor ** self.mg_level, 2), c.max_stake)
 
-    def _martingale_update(self, result: str) -> Optional[str]:
-        """Fait avancer la martingale après un résultat. Retourne un message à notifier."""
+    def _martingale_update(self, result: str, level: int) -> Optional[str]:
+        """Fait avancer la martingale après le résultat d'un trade joué au palier `level`.
+        Le palier suivant dépend du palier DE CE TRADE (pas d'un compteur global) :
+        deux pertes simultanées au palier 0 mènent au palier 1, pas au palier 2."""
         c = self.cfg
         if not c.martingale or result not in ("win", "loss"):
             return None
         if result == "win":
+            if level < self.mg_level:      # gain d'un trade plus ancien : la série continue
+                return None
             msg = "🎲 Martingale : perte rattrapée, retour à la mise de base." if self.mg_level else None
             self.mg_level = 0
             return msg
-        if self.mg_level >= c.martingale_steps:
+        if level >= c.martingale_steps:
             self.mg_level = 0
             return (f"🎲 Martingale : {c.martingale_steps} paliers perdus, "
                     f"retour à la mise de base ({c.stake}).")
-        self.mg_level += 1
+        if level + 1 <= self.mg_level:
+            return None
+        self.mg_level = level + 1
         return (f"🎲 Martingale palier {self.mg_level}/{c.martingale_steps} : "
                 f"prochaine mise <b>{self.next_stake()}</b>")
 
@@ -362,6 +369,8 @@ class TradingEngine:
             if not an:
                 return
             self.analysis[a] = an
+            if an.get("blocked"):
+                log.info("Signal %s filtré : %s", a, an["blocked"])
             if not an["direction"] or a in blocked or a in self.open_trades:
                 return
             signals += 1
@@ -405,6 +414,16 @@ class TradingEngine:
         if asset in self.open_trades:
             return True
         c = self.cfg
+        if c.martingale and self.mg_level > 0 and self.open_trades:
+            # palier de martingale : un seul trade à la fois, sinon la série devient incontrôlable
+            log.info("Signal %s %s ignoré : martingale palier %d, on attend la position en cours",
+                     an["direction"].upper(), asset, self.mg_level)
+            return False
+        until = self.cooldown.get(asset, 0)
+        if time.time() < until:
+            log.info("Signal %s %s ignoré : pause après une perte (encore %d min)",
+                     an["direction"].upper(), asset, (until - time.time()) / 60 + 1)
+            return True
         refusal = self.risk.can_trade(
             self.next_stake(), sum(self.open_trades.values()), len(self.open_trades)
         )
@@ -422,17 +441,19 @@ class TradingEngine:
         stake = self.next_stake()
         self.open_trades[asset] = stake   # réservé tout de suite
         asyncio.create_task(self.place(an["direction"], asset=asset, analysis=an,
-                                       payout=payout, stake=stake))
+                                       payout=payout, stake=stake,
+                                       level=self.mg_level if c.martingale else 0))
         return True
 
     async def place(self, direction: str, asset: Optional[str] = None,
                     analysis: Optional[dict] = None, payout=None,
-                    stake: Optional[float] = None) -> None:
+                    stake: Optional[float] = None, level: Optional[int] = None) -> None:
         c = self.cfg
         asset = asset or c.asset
         an = analysis or {}
         stake = stake if stake is not None else self.next_stake()
-        level = self.mg_level if c.martingale else 0
+        if level is None:
+            level = self.mg_level if c.martingale else 0
         self.open_trades[asset] = stake
         trade_id = ""
         try:
@@ -448,8 +469,9 @@ class TradingEngine:
                     mode = "📈 suivi de tendance" if direction == "call" else "📉 suivi de tendance"
                 else:
                     mode = "↩️ retournement (range)"
+                fond = {"up": "fond ↗", "down": "fond ↘", "flat": "fond →"}.get(an.get("htf"), "fond ?")
                 why = (f"🎯 Score <b>{an['score']}/7</b> · {mode}\n"
-                       f"ADX {an.get('adx', 0):.0f} · RSI {an['rsi']:.0f} · BB {an['bb_pos']:.2f}")
+                       f"ADX {an.get('adx', 0):.0f} · RSI {an['rsi']:.0f} · BB {an['bb_pos']:.2f} · {fond}")
             else:
                 why = "✋ Trade manuel"
             msg_id = await self.notify(
@@ -483,6 +505,7 @@ class TradingEngine:
                 "rsi": f"{an['rsi']:.1f}" if an else "",
                 "bollinger": f"{an['bb_pos']:.2f}" if an else "",
                 "tendance": an.get("trend", ""), "regime": an.get("regime", ""),
+                "fond": an.get("htf") or "",
                 "adx": f"{an['adx']:.0f}" if an.get("adx") is not None else "",
                 "resultat": result, "profit": f"{profit:.2f}",
                 "trade_id": trade_id,
@@ -497,7 +520,9 @@ class TradingEngine:
                 f"📊 Jour : <b>{r.pnl:+.2f}</b> · {r.wins}✅ {r.losses}❌ · réussite {wr}",
                 reply_to=msg_id,
             )
-            mg_msg = self._martingale_update(result)
+            if result == "loss" and c.cooldown_after_loss > 0:
+                self.cooldown[asset] = time.time() + c.cooldown_after_loss * 60
+            mg_msg = self._martingale_update(result, level)
             if mg_msg:
                 await self.notify(mg_msg)
             blocked = self.journal.blocked_assets()

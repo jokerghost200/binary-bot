@@ -222,6 +222,7 @@ async def view_perf(e: TradingEngine):
         f"📈 <b>Performance</b>\n<i>{esc(j.global_stats())}</i>\n\n"
         f"<b>Par marché</b>\n<pre>{_table(j, 'actif', 12)}</pre>\n"
         f"<b>Par régime</b>\n<pre>{_table(j, 'regime', 4)}</pre>\n"
+        f"<b>Par tendance de fond</b>\n<pre>{_table(j, 'fond', 4)}</pre>\n"
         f"<b>Par score</b>\n<pre>{_table(j, 'score', 8)}</pre>\n"
         f"<b>Par heure</b>\n<pre>{_table(j, 'heure', 24)}</pre>"
     )

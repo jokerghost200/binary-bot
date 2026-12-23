@@ -301,9 +301,10 @@ function render(s) {
   $("mktCount").textContent = `— ${s.markets.length} marchés ≥ ${L.min_payout} %`;
   $("mkt").innerHTML = s.markets.length ? s.markets.map(m => {
     const sig = m.signal ? `<span class="tag ${m.signal}">${m.signal === "call" ? "▲ CALL" : "▼ PUT"}</span>` : "";
-    const st = m.blocked ? "🧠 écarté" : m.open ? "📍 position ouverte" : "";
+    const st = m.blocked ? "🧠 écarté" : m.open ? "📍 position ouverte" : m.filtered ? "🚫 " + esc(m.filtered) : "";
     const tr = m.regime == null ? "—" : (m.regime === "tendance"
-      ? (m.trend === "up" ? "📈 tendance ↑" : "📉 tendance ↓") : "↔ range") + ` (${fmt(m.adx, 0)})`;
+      ? (m.trend === "up" ? "📈 tendance ↑" : "📉 tendance ↓") : "↔ range") + ` (${fmt(m.adx, 0)})`
+      + (m.htf ? " · fond " + ({up: "↗", down: "↘", flat: "→"}[m.htf] || "?") : "");
     return `<tr><td>${esc(m.asset)}</td><td class="num">${m.payout} %</td><td class="num">${m.rsi == null ? "—" : fmt(m.rsi, 1)}</td>
       <td class="num">${m.bb == null ? "—" : fmt(m.bb, 2)}</td><td>${tr}</td><td class="num">${m.score ?? "—"}</td><td>${sig}</td><td class="sub">${st}</td></tr>`;
   }).join("") : `<tr><td colspan="8" class="empty">En attente du premier scan (prochaine bougie)…</td></tr>`;

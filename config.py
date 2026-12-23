@@ -45,6 +45,11 @@ class Settings:
     martingale: bool = _bool("MARTINGALE", False)
     martingale_factor: float = float(os.getenv("MARTINGALE_FACTOR", "2"))
     martingale_steps: int = int(os.getenv("MARTINGALE_STEPS", "3"))
+    # Pause sur un marché après une perte (minutes) : évite de s'acharner sur un marché qui part
+    cooldown_after_loss: int = int(os.getenv("COOLDOWN_AFTER_LOSS", "15"))
+    # Filtres de compréhension du marché
+    htf_filter: bool = _bool("HTF_FILTER", True)       # tendance de fond (EMA 50) obligatoire
+    min_atr_ticks: float = float(os.getenv("MIN_ATR_TICKS", "4"))  # marché trop plat en dessous
     max_open_trades: int = int(os.getenv("MAX_OPEN_TRADES", "3"))   # positions simultanées
     min_score: int = int(os.getenv("MIN_SCORE", "4"))               # confluence minimum (sur 7)
     learn_min_trades: int = int(os.getenv("LEARN_MIN_TRADES", "15"))
