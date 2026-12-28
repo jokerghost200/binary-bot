@@ -29,6 +29,11 @@ class Settings:
     asset: str = os.getenv("ASSET", "EURUSD_otc")   # pour /call et /put manuels
     timeframe: int = int(os.getenv("TIMEFRAME", "60"))      # bougies en secondes
     expiry: int = int(os.getenv("EXPIRY", "60"))            # durée du trade en secondes
+    strategy: str = os.getenv("STRATEGY", "adaptative")     # au 1er lancement ; ensuite, voir /strategie
+    # Stratégie « triple confirmation » : lignes du RSI, et âge maximum des croisements (bougies)
+    video_rsi_low: float = float(os.getenv("VIDEO_RSI_LOW", "50"))
+    video_rsi_high: float = float(os.getenv("VIDEO_RSI_HIGH", "70"))
+    video_window: int = int(os.getenv("VIDEO_WINDOW", "5"))
     ema_slow: int = int(os.getenv("EMA_SLOW", "21"))
     rsi_period: int = int(os.getenv("RSI_PERIOD", "14"))
     rsi_low: float = float(os.getenv("RSI_LOW", "30"))
@@ -37,6 +42,11 @@ class Settings:
     # Gestion du risque
     stake: float = float(os.getenv("STAKE", "1"))
     max_stake: float = float(os.getenv("MAX_STAKE", "5"))
+    # Cerveau : choisit la durée et la mise de chaque trade auto (voir cerveau.py)
+    smart: bool = _bool("SMART", True)
+    kelly_fraction: float = float(os.getenv("KELLY_FRACTION", "0.25"))  # prudence de la mise
+    # Écart maximum (%) entre le prix lu et le prix d'ouverture du courtier
+    max_price_gap: float = float(os.getenv("MAX_PRICE_GAP", "0.05"))
     max_daily_loss: float = float(os.getenv("MAX_DAILY_LOSS", "10"))
     max_trades_per_day: int = int(os.getenv("MAX_TRADES_PER_DAY", "30"))
     max_consecutive_losses: int = int(os.getenv("MAX_CONSECUTIVE_LOSSES", "4"))
@@ -60,7 +70,7 @@ class Settings:
     # écartés redeviennent jouables quand leurs mauvais résultats vieillissent.
     learn_days: int = int(os.getenv("LEARN_DAYS", "7"))
     learn_hours: bool = _bool("LEARN_HOURS", True)
-    learn_hour_min_trades: int = int(os.getenv("LEARN_HOUR_MIN_TRADES", "8"))
+    learn_hour_min_trades: int = int(os.getenv("LEARN_HOUR_MIN_TRADES", "30"))
     # Force de tendance (ADX) à partir de laquelle on suit la tendance au lieu de jouer le retournement
     adx_trend: float = float(os.getenv("ADX_TREND", "25"))
     min_payout: int = int(os.getenv("MIN_PAYOUT", "92"))     # en % — seuls ces marchés sont tradés

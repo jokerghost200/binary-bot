@@ -13,6 +13,8 @@ from datetime import date as _date, datetime
 
 from aiohttp import web
 
+import strategy
+
 log = logging.getLogger("web")
 TOKEN = secrets.token_urlsafe(24)
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -68,6 +70,9 @@ class Dashboard:
                 for k, (w, n, p) in sorted(j.stats_by_on("actif", day).items(), key=lambda x: -x[1][1])]
         return web.json_response({
             "mode": "demo" if e.demo else "reel",
+            "strategy": s.strategy,
+            "strategies": [{"key": k, "label": lbl, "desc": desc}
+                           for k, (lbl, desc, _) in strategy.STRATEGIES.items()],
             "running": e.running,
             "balance": await self._balance(),
             "last_info": e.last_info,
@@ -81,7 +86,7 @@ class Dashboard:
             "limits": {"max_trades": s.max_trades_per_day, "max_loss": s.max_daily_loss,
                        "max_consec": s.max_consecutive_losses, "max_open": s.max_open_trades,
                        "stake": s.stake, "max_stake": s.max_stake, "min_payout": s.min_payout,
-                       "min_score": s.min_score, "expiry": s.expiry, "timeframe": s.timeframe},
+                       "min_score": s.min_score, "expiry": s.expiry, "smart": s.smart, "timeframe": s.timeframe},
             "open": [{"asset": a, "stake": m} for a, m in e.open_trades.items()],
             "markets": markets,
             "trades": j.rows_on(day),
@@ -124,6 +129,16 @@ class Dashboard:
                 return web.json_response({"ok": False, "msg": f"Mise entre 0 et {s.max_stake}"})
             s.stake = v
             return web.json_response({"ok": True, "msg": f"Mise réglée à {v}"})
+        if name == "strategy":
+            try:
+                key = (await req.json())["strategy"]
+                label = strategy.STRATEGIES[key][0]
+            except Exception:
+                return web.json_response({"ok": False, "msg": "Stratégie inconnue"})
+            saved = e.set_strategy(key)
+            await e.notify(f"🧭 Stratégie changée depuis l'interface graphique : <b>{label}</b>")
+            return web.json_response({"ok": True, "msg": f"Stratégie : {label}"
+                                      + ("" if saved else " (non gardée au redémarrage)")})
         raise web.HTTPNotFound()
 
     async def start(self):

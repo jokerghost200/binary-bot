@@ -6,6 +6,7 @@ des commandes dans le menu « / » de Telegram et des notifications de trade en 
 import asyncio
 import html
 import logging
+import logging.handlers
 import os
 import webbrowser
 from datetime import date, datetime, timedelta
@@ -18,12 +19,21 @@ from telegram.error import BadRequest, NetworkError
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ContextTypes,
                           Defaults, filters)
 
+import cerveau
+import strategy
 from config import settings
 from engine import TradingEngine
 from web import Dashboard
 
+# Log affiché dans la fenêtre ET enregistré dans bot.log (3 anciens fichiers de 2 Mo gardés)
 logging.basicConfig(
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO,
+    handlers=[
+        logging.StreamHandler(),
+        logging.handlers.RotatingFileHandler(
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "bot.log"),
+            maxBytes=2_000_000, backupCount=3, encoding="utf-8"),
+    ],
 )
 logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("bot")
@@ -37,6 +47,8 @@ COMMANDS = [
     ("menu", "🎛 Panneau de contrôle"),
     ("go", "▶️ Démarrer le trading auto"),
     ("stop", "⏹ Arrêter le trading auto"),
+    ("strategie", "🧭 Choisir la stratégie"),
+    ("cerveau", "🧠 Mise et durée automatiques : /cerveau on|off"),
     ("status", "📟 État, solde, dernier scan"),
     ("stats", "📊 Statistiques du jour"),
     ("marches", "🌍 Marchés suivis et analyse"),
@@ -132,15 +144,18 @@ async def view_menu(e: TradingEngine):
         f"💰 Solde : <b>{bal}</b>\n"
         f"📊 Aujourd'hui : <b>{h['pnl']:+.2f}</b>  ·  {h['trades']} trades  ·  {winrate(h['wins'], decided)}\n"
         f"📍 Positions : <b>{len(e.open_trades)}/{c.max_open_trades}</b>\n"
-        f"🎯 Mise {c.stake}  ·  score ≥ {c.min_score}/7  ·  payout ≥ {c.min_payout}%\n"
+        f"🎯 Mise {c.stake}  ·  {'3 confirmations' if c.strategy == 'triple' else f'score ≥ {c.min_score}/7'}  ·  payout ≥ {c.min_payout}%\n"
         f"{mg_line(e)}\n"
+        f"Stratégie : <b>{strategy.STRATEGIES[c.strategy][0]}</b>\n"
     )
+    text += f"🧠 Cerveau : <b>{'actif' if c.smart else 'arrêté'}</b>\n"
     if r.locked_reason:
         text += f"🔒 <b>Verrou :</b> {esc(r.locked_reason)}\n"
     text += f"{SEP}\n🛰 <i>{esc(e.last_info)}</i>\n🕒 <i>mis à jour {datetime.now():%H:%M:%S}</i>"
     toggle = ("⏹ Arrêter", "a:stop") if e.running else ("▶️ Démarrer", "a:go")
     rows = [
         [toggle, ("🔄 Actualiser", "v:menu")],
+        [("🧭 Stratégie", "v:strategie"), ("🧠 Cerveau", "v:cerveau")],
         [("📊 Stats", "v:stats"), ("🌍 Marchés", "v:marches")],
         [("📍 Positions", "v:positions"), ("📈 Perf", "v:perf")],
         [("📅 Par date", "v:historique"), ("🧠 Appris", "v:appris")],
@@ -150,6 +165,23 @@ async def view_menu(e: TradingEngine):
     if r.locked_reason and "journalière" not in r.locked_reason:
         rows.insert(1, [("🔓 Lever le verrou", "a:reset")])
     return text, kb(*rows)
+
+
+async def view_strategie(e: TradingEngine):
+    text = f"🧭 <b>Choix de la stratégie</b>\n{SEP}\n"
+    rows = []
+    for key, (label, desc, _) in strategy.STRATEGIES.items():
+        on = key == settings.strategy
+        res = [r["resultat"] for r in e.journal.rows if r.get("resultat") in ("win", "loss")
+               and r.get("strategie") == key]
+        t = {**settings.base_times, **strategy.TIMES.get(key, {})}
+        text += (f"{'✅ ' if on else ''}<b>{label}</b>\n<i>{desc}</i>\n"
+                 f"Bougies {t['timeframe']} s · trades {t['expiry']} s\n"
+                 f"{len(res)} trades joués · réussite {winrate(res.count('win'), len(res))}\n\n")
+        rows.append([(("✅ " if on else "") + label, "s:" + key)])
+    text += ("<i>Le choix vaut pour les prochains signaux et reste après un redémarrage. "
+             "Seuls les trades faits depuis l'ajout de ce menu sont comptés.</i>")
+    return text, kb(*rows, [("⬅️ Menu", "v:menu")])
 
 
 async def view_stats(e: TradingEngine):
@@ -183,7 +215,7 @@ async def view_marches(e: TradingEngine):
         tag = " 🧠" if a in blocked else (" 📍" if a in e.open_trades else "")
         if an:
             sig = {"call": "⬆", "put": "⬇"}.get(an["direction"], " ")
-            reg = "T" if an.get("regime") == "tendance" else "R"
+            reg = {"tendance": "T", "triple": "3"}.get(an.get("regime"), "R")
             lines.append(f"{short(a)[:12]:<12}{p:>3} {an['rsi']:>4.0f} {an.get('adx', 0):>4.0f} "
                          f"{reg} {an['score']}{sig}{tag}")
         else:
@@ -191,7 +223,7 @@ async def view_marches(e: TradingEngine):
     text = (
         f"🌍 <b>{len(e.markets)} marchés suivis</b> (payout ≥ {settings.min_payout}%)\n"
         f"<pre>{esc(chr(10).join(lines))}</pre>\n"
-        f"<i>* = OTC · R = range (retournement) · T = tendance (suivi) · Sc = score/7 · "
+        f"<i>* = OTC · R = range (retournement) · T = tendance (suivi) · 3 = triple confirmation (score sur 3) · Sc = score/7 · "
         f"⬆⬇ signal · 📍 position · 🧠 écarté</i>"
     )
     return text, kb(nav("v:marches"))
@@ -247,6 +279,31 @@ async def view_appris(e: TradingEngine):
                  if hrs else f"<i>aucune (il faut ≥ {c.learn_hour_min_trades} trades dans "
                              f"l'heure et < {c.learn_min_winrate:.0f}% de réussite)</i>")
     return text, kb(nav("v:appris"))
+
+
+async def view_cerveau(e: TradingEngine):
+    c = settings
+    be = cerveau.breakeven(c.min_payout)
+    text = (f"🧠 <b>Cerveau : {'actif' if c.smart else 'arrêté'}</b>\n{SEP}\n"
+            f"Il choisit la durée et la mise ({c.stake:g} à {c.max_stake:g}) de chaque trade auto.\n"
+            f"Seuil de rentabilité : <b>{100 * be:.0f}%</b>\n\n")
+    regimes = {"triple": ("triple",), "retournement": ("range",),
+               "tendance": ("tendance",)}.get(c.strategy, ("range", "tendance"))
+    for reg in regimes:
+        lines = [f"{'durée':<7}{'gain':>5}{'prudent':>9}{'nb':>5}"]
+        for d, x in cerveau.estimate(e.shadow.rows, c.strategy, reg, "").items():
+            lines.append(f"{d // 60} min  {100 * x['p']:>4.0f}%{100 * x['low']:>8.0f}%{x['n']:>5}")
+        text += f"<b>{reg}</b>\n<pre>{esc(chr(10).join(lines))}</pre>\n"
+    w, n = cerveau.real_record(e.journal.rows, c.strategy)
+    prix = ("pas encore vérifiés" if not e.price_gap else "✅ conformes au courtier" if e.prices_ok()
+            else "⚠️ différents du courtier")
+    text += (f"Vrais trades : <b>{w}/{n}</b> gagnés <i>(≥ {cerveau.MIN_REAL} pour augmenter la mise)</i>\n"
+             f"Prix lus : {prix}\n")
+    if e.last_decision:
+        text += f"\nDernière décision : <i>{esc(e.last_decision)}</i>\n"
+    text += "\n<i>La mise n'augmente que si « prudent » dépasse le seuil.</i>"
+    toggle = ("⏹ Arrêter le cerveau", "a:smart") if c.smart else ("▶️ Activer le cerveau", "a:smart")
+    return text, kb([toggle], nav("v:cerveau"))
 
 
 async def view_help(e: TradingEngine):
@@ -343,8 +400,9 @@ async def view_virtuel(e: TradingEngine):
     if not rows:
         text += "\n<i>Les premiers résultats arrivent environ 6 minutes après le premier signal.</i>"
     else:
-        names = {"Range (retournement)": "Range", "Tendance (suivi)": "Tendance",
-                 "Signaux filtrés": "Filtrés"}
+        names = {"Range (retournement)": "Range", "Tendance (suivi)": "Tendance", "Triple confirmation": "Triple",
+                 "Signaux filtrés": "Filtrés",
+                 "Tradés, depuis la clôture": "Clôture", "Tradés, depuis l'entrée réelle": "Entrée"}
         lines = []
         for cols in (("5s", "15s", "30s"), ("1min", "2min", "3min", "5min")):
             lines.append(f"{'':<9}" + "".join(f"{c:>6}" for c in cols))
@@ -355,14 +413,17 @@ async def view_virtuel(e: TradingEngine):
             lines.append("")
         text += (f"\n<pre>{esc(chr(10).join(lines))}</pre>\n"
                  f"<i>Rentable au-dessus de {be:.1f} %. Fiable à partir d'environ 100 signaux "
-                 f"par case. « Filtrés » montre si les filtres écartent bien de mauvais signaux.</i>")
+                 f"par case. « Filtrés » montre si les filtres écartent bien de mauvais signaux. "
+                 f"« Clôture » et « Entrée » comparent les mêmes trades, mesurés depuis la clôture de la "
+                 f"bougie ou depuis l'entrée réelle : l'écart est le coût du retard.</i>")
     return text, kb(nav("v:virtuel"))
 
 
 VIEWS = {
     "menu": view_menu, "stats": view_stats, "marches": view_marches,
     "positions": view_positions, "perf": view_perf, "appris": view_appris, "help": view_help,
-    "historique": view_historique, "virtuel": view_virtuel,
+    "historique": view_historique, "virtuel": view_virtuel, "strategie": view_strategie,
+    "cerveau": view_cerveau,
 }
 
 
@@ -398,6 +459,13 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             if "not modified" not in str(err):
                 raise
         return
+    if kind == "s":
+        if name not in strategy.STRATEGIES:
+            return await q.answer()
+        toast = f"Stratégie : {strategy.STRATEGIES[name][0]}"
+        if not e.set_strategy(name):
+            toast += " (non gardée au redémarrage)"
+        name = "strategie"
     if kind == "a":
         if name == "go":
             refusal = do_go(e)
@@ -408,7 +476,11 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         elif name == "reset":
             e.risk.reset_lock()
             toast = f"Verrou : {e.risk.locked_reason or 'levé'}"
-        name = "menu"
+        if name == "smart":
+            settings.smart = not settings.smart
+            name = "cerveau"
+        else:
+            name = "menu"
     if name not in VIEWS:
         return await q.answer()
     await q.answer(toast, show_alert=bool(toast and toast.startswith("Impossible")))
@@ -444,6 +516,19 @@ async def cmd_stop(update: Update, ctx):
 
 async def cmd_status(update: Update, ctx):
     await send_view(update, ctx, "menu")
+
+
+async def cmd_strategie(update: Update, ctx):
+    await send_view(update, ctx, "strategie")
+
+
+async def cmd_cerveau(update: Update, ctx):
+    arg = (ctx.args[0].lower() if ctx.args else "")
+    if arg in ("on", "oui", "1"):
+        settings.smart = True
+    elif arg in ("off", "non", "0"):
+        settings.smart = False
+    await send_view(update, ctx, "cerveau")
 
 
 async def cmd_stats(update: Update, ctx):
@@ -601,7 +686,7 @@ def main() -> None:
     )
     for name, fn in {
         "start": cmd_menu, "menu": cmd_menu, "help": cmd_help, "go": cmd_go, "stop": cmd_stop,
-        "status": cmd_status, "stats": cmd_stats, "stake": cmd_stake,
+        "status": cmd_status, "strategie": cmd_strategie, "cerveau": cmd_cerveau, "stats": cmd_stats, "stake": cmd_stake,
         "asset": cmd_asset, "marches": cmd_marches, "positions": cmd_positions,
         "perf": cmd_perf, "appris": cmd_appris, "martingale": cmd_martingale,
         "jour": cmd_jour, "historique": cmd_historique,

@@ -13,6 +13,10 @@ C'est une ESTIMATION : l'entrée réelle se fait quelques secondes après la
 clôture, au prix du moment. Mais l'estimation est la même pour toutes les
 durées en minutes, donc la comparaison entre elles est juste.
 
+Pour les signaux TRADÉS, on mesure aussi 1, 2, 3 et 5 minutes à partir de
+l'ENTRÉE RÉELLE (instant où l'ordre est confirmé, sur les ticks) : colonnes
+e1…e5, avec le retard d'entrée en secondes dans « delai ».
+
 Les signaux résolus sont écrits dans signals.csv.
 """
 import csv
@@ -27,7 +31,7 @@ SECONDS = (5, 15, 30)            # secondes (ticks)
 # colonnes de résultat, dans l'ordre d'affichage : (clé CSV, libellé)
 COLS = [(f"s{s}", f"{s}s") for s in SECONDS] + [(f"r{h}", f"{h}min") for h in HORIZONS]
 FIELDS = ["date", "heure", "actif", "sens", "regime", "fond", "score", "adx", "statut", "prix"] + \
-         [k for k, _ in COLS]
+         [k for k, _ in COLS] + ["delai", "prix_entree"] + [f"e{h}" for h in HORIZONS] + ["strategie"]
 
 
 def _res(entry: float, exit_: float, direction: str) -> str:
@@ -41,6 +45,7 @@ class Shadow:
     def __init__(self, cfg, path: str = "signals.csv"):
         self.cfg = cfg
         self.path = os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
+        self.now = time.time             # remplacé par l'heure du serveur (engine.py)
         self.pending: List[Dict] = []
         self.rows: List[Dict] = []
         if os.path.exists(self.path):
@@ -54,7 +59,8 @@ class Shadow:
                     w.writeheader()
                     w.writerows(self.rows)
 
-    def add(self, asset: str, an: Dict, candle_time: int, price: float, statut: str) -> None:
+    def add(self, asset: str, an: Dict, candle_time: int, price: float, statut: str,
+            tf: int = 60) -> None:
         """Enregistre un signal. candle_time = début de la bougie du signal (déjà clôturée)."""
         if not an.get("raw_direction"):
             return
@@ -62,12 +68,12 @@ class Shadow:
             return
         now = datetime.now()
         self.pending.append({
-            "t": candle_time, "created": time.time(), "detect": time.time(), "sec_done": False,
+            "t": candle_time, "tf": tf, "created": time.time(), "detect": self.now(), "sec_done": False,
             "date": now.strftime("%Y-%m-%d"), "heure": now.strftime("%H:%M:%S"),
             "actif": asset, "sens": an["raw_direction"], "regime": an.get("regime", ""),
             "fond": an.get("htf") or "", "score": an.get("score", ""),
             "adx": f"{an['adx']:.0f}" if an.get("adx") is not None else "",
-            "statut": statut, "prix": price,
+            "statut": statut, "prix": price, "strategie": an.get("strategie", ""),
         })
 
     def apply_ticks(self, asset: str, candle_time: int, ticks) -> None:
@@ -98,6 +104,33 @@ class Shadow:
             if exit_ is not None:
                 p[f"s{s}"] = _res(entry, exit_, p["sens"])
 
+    def set_entry(self, asset: str, candle_time: int, delay: float) -> None:
+        """L'ordre est passé : on attend ses mesures avant de clore le signal."""
+        for p in self.pending:
+            if p["actif"] == asset and p["t"] == candle_time:
+                p["statut"] = "tradé"
+                p["delai"] = f"{delay:.1f}"
+                p["entry_done"] = False
+
+    def apply_entry_ticks(self, asset: str, candle_time: int, entry_time: float, ticks) -> None:
+        """Résultats en minutes à partir de l'entrée réelle, sur les ticks."""
+        p = next((x for x in self.pending if x["actif"] == asset and x["t"] == candle_time), None)
+        if p is None:
+            return
+        p["entry_done"] = True
+        pts = sorted((float(t) / 1000 if float(t) > 1e12 else float(t), float(v)) for t, v in ticks or [])
+        if not pts or pts[0][0] > entry_time:
+            return                      # l'instant d'entrée n'est pas couvert : on laisse vide
+
+        def at(t):
+            return [v for ts, v in pts if ts <= t][-1]
+
+        entry = at(entry_time)
+        p["prix_entree"] = entry
+        for h in HORIZONS:
+            if pts[-1][0] >= entry_time + h * 60:
+                p[f"e{h}"] = _res(entry, at(entry_time + h * 60), p["sens"])
+
     def set_statut(self, asset: str, candle_time: int, statut: str) -> None:
         for p in self.pending:
             if p["actif"] == asset and p["t"] == candle_time:
@@ -110,13 +143,14 @@ class Shadow:
             c = cache.get(p["actif"]) or {}
             for h in HORIZONS:
                 k = f"r{h}"
-                if k in p:
+                if k in p or p["tf"] != tf:     # durée de bougie changée depuis : pas comparable
                     continue
-                candle = c.get(p["t"] + h * tf)
+                candle = c.get(p["t"] + h * 60)
                 if candle is not None:
                     p[k] = _res(p["prix"], float(candle["close"]), p["sens"])
-            complete = all(f"r{h}" in p for h in HORIZONS) and p["sec_done"]
-            expired = time.time() - p["created"] > (max(HORIZONS) + 6) * tf
+            complete = all(f"r{h}" in p for h in HORIZONS) and p["sec_done"] \
+                and p.get("entry_done", True)
+            expired = time.time() - p["created"] > (max(HORIZONS) + 6) * 60
             if complete or expired:
                 done.append(p)
         if not done:
@@ -170,7 +204,8 @@ class Shadow:
         """Lignes prêtes à afficher : signaux retenus par régime, puis signaux filtrés."""
         out = []
         passe = self.stats(days, "regime", only="passe")
-        for reg, label in (("range", "Range (retournement)"), ("tendance", "Tendance (suivi)")):
+        for reg, label in (("range", "Range (retournement)"), ("tendance", "Tendance (suivi)"),
+                           ("triple", "Triple confirmation")):
             if reg in passe:
                 out.append({"label": label, "cells": passe[reg]})
         filt = self.stats(days, "regime", only="filtre")
@@ -178,6 +213,16 @@ class Shadow:
                 for _, lbl in COLS}
         if any(n for _, n in allf.values()):
             out.append({"label": "Signaux filtrés", "cells": allf})
+        # mêmes trades, mesurés depuis la clôture puis depuis l'entrée réelle
+        since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+        for prefix, label in (("r", "Tradés, depuis la clôture"), ("e", "Tradés, depuis l'entrée réelle")):
+            cells = {lbl: (0, 0) for _, lbl in COLS}
+            for h in HORIZONS:
+                v = [r.get(f"{prefix}{h}") for r in self.rows if r.get("date", "") >= since
+                     and all(r.get(f"{x}{h}") in ("win", "loss") for x in "re")]
+                cells[f"{h}min"] = (v.count("win"), len(v))
+            if any(n for _, n in cells.values()):
+                out.append({"label": label, "cells": cells})
         return out
 
     def count(self, days: int = 7) -> int:

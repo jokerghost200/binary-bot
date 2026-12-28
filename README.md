@@ -63,6 +63,8 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 | Commande | Action |
 |---|---|
 | `/go` / `/stop` | démarrer / arrêter le trading auto |
+| `/strategie` | choisir la stratégie (adaptative, retournement, tendance, triple confirmation) |
+| `/cerveau on\|off` | mise et durée choisies par le bot, avec ses estimations |
 | `/status` | mode, solde, actif, indicateurs |
 | `/stats` | trades, taux de réussite, P&L du jour |
 | `/jour 22/12` | gains et pertes d'une date précise (`/jour hier`, `/jour 22/12/2026`) |
@@ -88,7 +90,24 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 - Au plus `MAX_OPEN_TRADES` positions simultanées, jamais deux sur le même marché, sans martingale.
 - Les positions ouvertes comptent comme pertes potentielles dans la limite journalière.
 
+## Cerveau : mise et durée automatiques (`cerveau.py`)
+
+- **Durée** : 1, 2, 3 ou 5 min, selon les résultats du suivi virtuel (stratégie, régime, marché ; le récent compte plus).
+- **Mise** : `STAKE` par défaut. Elle monte (jusqu'à `MAX_STAKE`) seulement si l'avantage est prouvé par le suivi
+  virtuel **et** par au moins 30 vrais trades. Retour à la mise de base après 2 pertes de suite.
+- **Refus** : un signal prouvé perdant à toutes les durées n'est pas tradé.
+- **Prix** : le prix lu est comparé à celui du courtier à chaque ordre (`MAX_PRICE_GAP`, en %).
+- **Heure et prix à jour** (`prix.py`) : la bibliothèque renvoie des bougies vieilles de 2 h (erreur de fuseau) ; le bot
+  lit donc les prix à l'heure du courtier. Les trades d'avant cette correction sont exclus de l'apprentissage.
+- Réglages : `SMART`, `KELLY_FRACTION`. Chaque décision est notée dans `trades.csv` (`duree`, `proba`, `decision`).
+- La martingale, si elle est activée, garde la main sur la mise.
+
 ## Stratégie et apprentissage
+
+- **Menu** (`/strategie`) : le choix est gardé dans `strategie.txt` après un redémarrage.
+- **Triple confirmation** : stratégie de la vidéo youtube.com/watch?v=2nR2bK5d-pM, bougies de 30 s, trade de 5 min.
+  RSI 5, Alligator 4-3-2 et ZigZag 3-6-2 doivent aller dans le même sens. Réglages possibles dans `.env` :
+  `VIDEO_RSI_LOW` (50), `VIDEO_RSI_HIGH` (70), `VIDEO_WINDOW` (5 bougies entre la première et la dernière confirmation).
 
 - **Stratégie adaptative** (`strategy.py`) : à chaque bougie, l'ADX mesure la force de la tendance.
   - **Range** (ADX < `ADX_TREND`) : on joue le **retournement** (RSI qui sort de survente/surachat,
@@ -101,7 +120,10 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
   pause de `COOLDOWN_AFTER_LOSS` minutes sur un marché après une perte.
 - **Martingale** : un seul trade à la fois dès qu'un palier est en cours ; le palier suivant dépend
   du palier du trade perdu (deux pertes simultanées ne font monter que d'un palier).
-- **Journal** : chaque trade est écrit dans `trades.csv` (ouvrable dans Excel).
+- **Journal** : chaque trade est écrit dans `trades.csv` (ouvrable dans Excel). Un ordre qui échoue y est
+  noté `echec` avec son erreur. Le log est enregistré dans `bot.log`. Les colonnes `prix_bougie`, `prix_ouverture`,
+  `prix_cloture`, `ordre_pc`, `ouverture_courtier` et `cloture_courtier` servent à comparer les bougies lues par le
+  bot aux prix et heures du courtier (heures en secondes Unix).
 - **Suivi virtuel** (`shadow.py`) : chaque signal, tradé ou non, est suivi 5, 15, 30 s (ticks) et 1, 2, 3, 5 min après la
   clôture de sa bougie, sans argent engagé. Résultats dans `signals.csv`, `/virtuel` et l'interface : ils
   servent à choisir la meilleure durée de trade et à vérifier que les filtres écartent de mauvais signaux.
@@ -115,6 +137,8 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 - `bot.py` : commandes Telegram et démarrage
 - `engine.py` : connexion Pocket Option, boucle bougie par bougie, exécution des trades
 - `strategy.py` : indicateurs RSI/EMA et signaux (c'est le fichier à modifier pour changer de stratégie)
+- `prix.py` : lecture des prix à jour et de l'heure du serveur
+- `cerveau.py` : choix de la mise et de la durée (`test_cerveau.py` : tests)
 - `risk.py` : limites et statistiques
 - `journal.py` : journal CSV, statistiques, apprentissage par marché
 - `web.py` + `dashboard.html` : interface graphique locale

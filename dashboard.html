@@ -88,6 +88,8 @@
     background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
   .datebar input[type=date] { font: inherit; color: var(--text-primary); background: var(--surface-2);
     border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; color-scheme: dark; }
+  .datebar select { font: inherit; font-weight: 600; color: var(--text-primary); background: var(--surface-2);
+    border: 1px solid var(--series-1); border-radius: 8px; padding: 7px 10px; max-width: 100%; }
   .datebar a { color: var(--series-1); }
   tr.pick { cursor: pointer; } tr.sel td { background: #1d2733; }
 </style>
@@ -106,6 +108,12 @@
   </header>
 
   <div class="warnbox" id="lockBox"></div>
+
+  <div class="datebar">
+    <label for="strat">🧭 Stratégie du bot :</label>
+    <select id="strat"></select>
+    <span class="sub" id="stratDesc">—</span>
+  </div>
 
   <div class="datebar">
     <span>📅 Journée affichée :</span>
@@ -238,6 +246,7 @@ $("btnGo").onclick = () => act("go");
 $("btnStop").onclick = () => act("stop");
 $("btnReset").onclick = () => act("reset");
 $("btnStake").onclick = () => act("stake", {stake: $("stake").value});
+$("strat").onchange = () => { const k = $("strat").value; $("strat").blur(); act("strategy", {strategy: k}); };
 $("dPick").onchange = () => $("dPick").value && setDay($("dPick").value);
 $("dPrev").onclick = () => shift(-1);
 $("dNext").onclick = () => shift(1);
@@ -258,6 +267,13 @@ function render(s) {
   $("runDot").className = "dot " + (s.running ? "good" : "warning");
   $("run").textContent = s.running ? "Trading auto actif" : "Trading auto arrêté";
   $("btnGo").disabled = s.running; $("btnStop").disabled = !s.running;
+
+  const st = $("strat");
+  if (st.options.length !== s.strategies.length)
+    st.innerHTML = s.strategies.map(x => `<option value="${esc(x.key)}">${esc(x.label)}</option>`).join("");
+  if (document.activeElement !== st) st.value = s.strategy;      // ne pas gêner un choix en cours
+  $("stratDesc").textContent = (s.strategies.find(x => x.key === s.strategy) || {}).desc
+    + ` · bougies ${L.timeframe} s · trades ${L.smart ? "1 à 5 min (cerveau)" : L.expiry + " s"}`;
 
   const lb = $("lockBox");
   if (d.locked) { lb.style.display = "block"; lb.className = "warnbox crit"; lb.textContent = "⛔ Verrou : " + d.locked; }
@@ -304,8 +320,8 @@ function render(s) {
   if (document.activeElement !== $("stake")) $("stake").value = L.stake;
   $("stake").max = L.max_stake;
   $("settings").innerHTML = [
-    ["Mise max", fmt(L.max_stake)], ["Payout minimum", L.min_payout + " %"], ["Score minimum", L.min_score + " / 7"],
-    ["Bougies", L.timeframe + " s"], ["Expiration", L.expiry + " s"], ["Positions max", L.max_open],
+    ["Mise max", fmt(L.max_stake)], ["Payout minimum", L.min_payout + " %"], ["Score minimum", s.strategy === "triple" ? "3 / 3" : L.min_score + " / 7"],
+    ["Bougies", L.timeframe + " s"], ["Expiration", L.smart ? "auto" : L.expiry + " s"], ["Positions max", L.max_open],
   ].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
 
   $("mktCount").textContent = `— ${s.markets.length} marchés ≥ ${L.min_payout} %`;
@@ -313,7 +329,8 @@ function render(s) {
     const sig = m.signal ? `<span class="tag ${m.signal}">${m.signal === "call" ? "▲ CALL" : "▼ PUT"}</span>` : "";
     const st = m.blocked ? "🧠 écarté" : m.open ? "📍 position ouverte" : m.filtered ? "🚫 " + esc(m.filtered) : "";
     const tr = m.regime == null ? "—" : (m.regime === "tendance"
-      ? (m.trend === "up" ? "📈 tendance ↑" : "📉 tendance ↓") : "↔ range") + ` (${fmt(m.adx, 0)})`
+      ? (m.trend === "up" ? "📈 tendance ↑" : "📉 tendance ↓") 
+      : m.regime === "triple" ? "🎬 triple confirmation" : "↔ range") + ` (${fmt(m.adx, 0)})`
       + (m.htf ? " · fond " + ({up: "↗", down: "↘", flat: "→"}[m.htf] || "?") : "");
     return `<tr><td>${esc(m.asset)}</td><td class="num">${m.payout} %</td><td class="num">${m.rsi == null ? "—" : fmt(m.rsi, 1)}</td>
       <td class="num">${m.bb == null ? "—" : fmt(m.bb, 2)}</td><td>${tr}</td><td class="num">${m.score ?? "—"}</td><td>${sig}</td><td class="sub">${st}</td></tr>`;
@@ -321,7 +338,7 @@ function render(s) {
 
   const tr = s.trades.slice().reverse();
   $("trades").innerHTML = tr.length ? tr.map(t => {
-    const res = t.resultat === "win" ? '<span class="up">✅ gagné</span>' : t.resultat === "loss" ? '<span class="down">❌ perdu</span>' : t.resultat === "inconnu" ? "❓ inconnu" : "➖ égalité";
+    const res = t.resultat === "win" ? '<span class="up">✅ gagné</span>' : t.resultat === "loss" ? '<span class="down">❌ perdu</span>' : t.resultat === "inconnu" ? "❓ inconnu" : t.resultat === "echec" ? `<span title="${esc(t.erreur)}">⚠️ échec</span>` : "➖ égalité";
     const p = parseFloat(t.profit);
     return `<tr><td>${esc(t.date)}</td><td>${esc(t.heure)}</td><td>${esc(t.actif)}</td><td><span class="tag ${esc(t.sens)}">${t.sens === "call" ? "▲ CALL" : "▼ PUT"}</span></td>
       <td class="num">${esc(t.score)}</td><td>${res}</td><td class="num ${p > 0 ? "up" : p < 0 ? "down" : ""}">${isNaN(p) ? "—" : signed(p)}</td></tr>`;
@@ -396,7 +413,7 @@ function drawChart(trades) {
     const t = p.t;
     tip.innerHTML = t
       ? `<div><b>Trade ${p.i}</b> · ${esc(t.date)} ${esc(t.heure)}</div><div>${esc(t.actif)} · ${t.sens === "call" ? "▲ CALL" : "▼ PUT"}</div>
-         <div>${t.resultat === "win" ? "✅ gagné" : t.resultat === "loss" ? "❌ perdu" : t.resultat === "inconnu" ? "❓ inconnu" : "➖ égalité"} ${t.profit === "" ? "" : signed(parseFloat(t.profit))}</div>
+         <div>${t.resultat === "win" ? "✅ gagné" : t.resultat === "loss" ? "❌ perdu" : t.resultat === "inconnu" ? "❓ inconnu" : t.resultat === "echec" ? "⚠️ échec" : "➖ égalité"} ${t.profit === "" ? "" : signed(parseFloat(t.profit))}</div>
          <div style="margin-top:4px">Cumul : <b>${signed(p.y)}</b></div>`
       : "<div>Départ : 0</div>";
     tip.style.display = "block";

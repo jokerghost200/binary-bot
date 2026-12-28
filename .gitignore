@@ -6,3 +6,4 @@ trades.csv
 signals.csv
 bot.log
 *.log
+*.log.*

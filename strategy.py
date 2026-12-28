@@ -115,7 +115,7 @@ def price_step(values: List[float]) -> float:
     return min(steps) if steps else 0.0
 
 
-def analyze(candles: List[Dict], cfg) -> Optional[Dict]:
+def analyze_adaptative(candles: List[Dict], cfg) -> Optional[Dict]:
     """Analyse des bougies (ancienne -> récente). Retourne un dict avec
     direction ('call'/'put'/None), score, régime et valeurs des indicateurs."""
     need = max(cfg.ema_slow + 6, cfg.rsi_period + 3, 22, 2 * 14 + 4)
@@ -226,6 +226,127 @@ def analyze(candles: List[Dict], cfg) -> Optional[Dict]:
         "blocked": blocked,
         "trend": "up" if slope > 0 else "down",
     }
+
+
+def _seulement(regime: str):
+    """La stratégie adaptative, limitée à une seule de ses deux méthodes."""
+    def fn(candles: List[Dict], cfg) -> Optional[Dict]:
+        an = analyze_adaptative(candles, cfg)
+        if an and an["regime"] != regime:
+            an.update(direction=None, raw_direction=None, blocked=None)
+        return an
+    return fn
+
+
+# ---------------------------------------------------------------- triple confirmation (vidéo)
+def smma(values: List[float], period: int) -> List[float]:
+    """Moyenne lissée de l'Alligator."""
+    if len(values) < period:
+        return []
+    out = [sum(values[:period]) / period]
+    for v in values[period:]:
+        out.append((out[-1] * (period - 1) + v) / period)
+    return out
+
+
+def zigzag(h: List[float], l: List[float], depth: int, dev: float, back: int) -> List[int]:
+    """Sens du dernier trait du ZigZag à chaque bougie : 1 = monte, -1 = descend, 0 = inconnu.
+    Calculé bougie par bougie, sans jamais utiliser le futur : sur le graphique, le
+    ZigZag se redessine après coup et paraît donc plus précoce qu'il ne l'est."""
+    out, kind, price, at = [], 0, 0.0, 0
+    for i in range(len(h)):
+        if i + 1 >= depth:
+            top = h[i] >= max(h[i - depth + 1:i + 1])
+            bot = l[i] <= min(l[i - depth + 1:i + 1])
+            if top and bot:                       # bougie qui englobe tout : pas d'information
+                pass
+            elif top and (kind == 0 or (kind == 1 and h[i] > price)
+                          or (kind == -1 and h[i] - price >= dev and i - at >= back)):
+                kind, price, at = 1, h[i], i
+            elif bot and (kind == 0 or (kind == -1 and l[i] < price)
+                          or (kind == 1 and price - l[i] >= dev and i - at >= back)):
+                kind, price, at = -1, l[i], i
+        out.append(kind)
+    return out
+
+
+def analyze_triple(candles: List[Dict], cfg) -> Optional[Dict]:
+    """Stratégie de la vidéo de BinaryCompare (youtube.com/watch?v=2nR2bK5d-pM),
+    version 5 minutes : bougies de 30 s, trade de 5 min, trois confirmations.
+      1. RSI 5 : il repasse au-dessus de la ligne basse (call) / sous la ligne haute (put)
+      2. Alligator 4-3-2, décalage 2 : la ligne verte croise au-dessus de la rouge (call) / dessous (put)
+      3. ZigZag 3-6-2 : le dernier trait monte (call) / descend (put)
+    L'ordre est libre : le signal part à la bougie où la troisième arrive, si les deux
+    croisements datent d'au plus VIDEO_WINDOW bougies."""
+    if len(candles) < 40:
+        return None
+    h = [float(c["high"]) for c in candles]
+    l = [float(c["low"]) for c in candles]
+    cl = [float(c["close"]) for c in candles]
+    n = len(cl)
+    r = rsi(cl, 5)
+    r = [50.0] * (n - len(r)) + r
+    med = [(a + b) / 2 for a, b in zip(h, l)]
+
+    def line(period: int) -> List[Optional[float]]:
+        s = smma(med, period)
+        return ([None] * (n - len(s) + 2) + s)[:n]          # décalée de 2 bougies vers la droite
+
+    green, red_ = line(2), line(4)
+    step = price_step(h[-30:] + l[-30:] + cl[-30:]) or 1e-12
+    zz = zigzag(h, l, 6, 3 * step, 2)
+    low, high, win = cfg.video_rsi_low, cfg.video_rsi_high, cfg.video_window
+
+    def confirmations(i: int, up: bool) -> Tuple[bool, bool, bool]:
+        span = range(i - win + 1, i + 1)
+        if up:
+            return (any(r[j - 1] < low <= r[j] for j in span) and r[i] >= low,
+                    green[i] > red_[i] and any(green[j - 1] <= red_[j - 1] and green[j] > red_[j] for j in span),
+                    zz[i] == 1)
+        return (any(r[j - 1] > high >= r[j] for j in span) and r[i] <= high,
+                green[i] < red_[i] and any(green[j - 1] >= red_[j - 1] and green[j] < red_[j] for j in span),
+                zz[i] == -1)
+
+    i = n - 1
+    call, put = confirmations(i, True), confirmations(i, False)
+    direction = None
+    if all(call) and not all(confirmations(i - 1, True)):
+        direction = "call"
+    elif all(put) and not all(confirmations(i - 1, False)):
+        direction = "put"
+    bb = bollinger(cl, 20, 2.0)
+    ax = adx(h, l, cl, 14)[0]
+    return {
+        "direction": direction, "raw_direction": direction,
+        "score": max(sum(call), sum(put)), "score_max": 3,
+        "rsi": r[i], "bb_pos": (cl[-1] - bb[0]) / ((bb[2] - bb[0]) or 1e-12),
+        "adx": ax[-1], "regime": "triple", "htf": None, "blocked": None,
+        "trend": "up" if green[i] > red_[i] else "down",
+    }
+
+
+# ---------------------------------------------------------------- menu des stratégies
+# clé -> (nom affiché, description, fonction d'analyse). Pour en ajouter une : écrire une
+# fonction (bougies, cfg) -> dict au même format qu'analyze_adaptative, puis une ligne ici.
+STRATEGIES = {
+    "adaptative": ("🧭 Adaptative", "retournement en range, suivi en tendance", analyze_adaptative),
+    "retournement": ("↩️ Retournement seul", "seulement quand le marché est en range", _seulement("range")),
+    "tendance": ("📈 Tendance seule", "seulement quand une tendance est installée", _seulement("tendance")),
+    "triple": ("🎬 Triple confirmation (vidéo)", "RSI 5 + Alligator + ZigZag",
+               analyze_triple),
+}
+# Durées propres à une stratégie (secondes) ; les autres gardent TIMEFRAME et EXPIRY du .env.
+TIMES = {"triple": {"timeframe": 30, "expiry": 300}}
+DEFAULT = "adaptative"
+
+
+def analyze(candles: List[Dict], cfg) -> Optional[Dict]:
+    """Analyse avec la stratégie choisie dans le menu (cfg.strategy)."""
+    key = cfg.strategy if cfg.strategy in STRATEGIES else DEFAULT
+    an = STRATEGIES[key][2](candles, cfg)
+    if an:
+        an["strategie"] = key
+    return an
 
 
 def describe(a: Optional[Dict]) -> str:

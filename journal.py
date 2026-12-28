@@ -13,7 +13,29 @@ from typing import Dict, List
 FIELDS = [
     "date", "heure", "mode", "actif", "sens", "mise", "payout", "score",
     "rsi", "bollinger", "tendance", "regime", "adx", "fond", "resultat", "profit", "trade_id",
+    "erreur",                        # rempli si resultat = "echec" (ordre refusé, coupure…)
+    # diagnostic : prix et heures vus par le courtier, à comparer aux bougies du bot.
+    # Heures en secondes Unix : « ordre_pc » = horloge du PC, les deux autres = courtier.
+    "strategie",                     # stratégie choisie dans le menu au moment du signal
+    "prix_bougie", "prix_ouverture", "prix_cloture", "ordre_pc", "ouverture_courtier", "cloture_courtier",
+    "duree", "proba", "decision",    # choix du cerveau : durée (s), probabilité estimée, raison
 ]
+
+
+def deal_info(deal) -> Dict:
+    """Prix et heures d'un trade clôturé renvoyé par Pocket Option. Ne lève jamais
+    d'erreur : une valeur absente reste vide et le trade est enregistré quand même."""
+    if not isinstance(deal, dict):
+        return {}
+    out = {}
+    for col, names in (
+        ("prix_ouverture", ("openPrice", "open_price")),
+        ("prix_cloture", ("closePrice", "close_price")),
+        ("ouverture_courtier", ("openTimestamp", "open_timestamp")),
+        ("cloture_courtier", ("closeTimestamp", "close_timestamp")),
+    ):
+        out[col] = next((deal[n] for n in names if deal.get(n) is not None), "")
+    return out
 
 
 class Journal:
@@ -37,7 +59,7 @@ class Journal:
         row = {"date": now.strftime("%Y-%m-%d"), "heure": now.strftime("%H:%M:%S"), **row}
         new = not os.path.exists(self.path)
         with open(self.path, "a", newline="", encoding="utf-8") as f:
-            w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
+            w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore", restval="")
             if new:
                 w.writeheader()
             w.writerow(row)
@@ -121,9 +143,11 @@ class Journal:
         return out
 
     def _recent(self, key: str) -> Dict[str, tuple]:
-        """stats_by limité aux LEARN_DAYS derniers jours (fenêtre de l'apprentissage)."""
+        """stats_by limité aux LEARN_DAYS derniers jours (fenêtre de l'apprentissage).
+        Sans « duree » : trade d'avant la correction des prix, il n'apprend rien."""
         since = (datetime.now() - timedelta(days=self.cfg.learn_days)).strftime("%Y-%m-%d")
-        saved, self.rows = self.rows, [r for r in self.rows if r.get("date", "") >= since]
+        saved, self.rows = self.rows, [r for r in self.rows if r.get("date", "") >= since
+                                      and r.get("duree")]
         try:
             return self.stats_by(key)
         finally:
