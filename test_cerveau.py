@@ -34,8 +34,9 @@ AN = {"regime": "tendance", "strategie": "adaptative", "direction": "call", "sco
 
 
 class Decide(unittest.TestCase):
-    def d(self, sig, tr=(), bal=1000, streak=0, ok=True, **kw):
+    def d(self, sig, tr=(), bal=1000, streak=0, ok=True, edge=-100.0, **kw):
         c = Settings()
+        c.min_edge = edge
         c.expiry, c.stake, c.max_stake, c.kelly_fraction = 60, 1.0, 5.0, .25
         return cerveau.decide(c, AN, "A", 92, sig, list(tr), bal, streak, ok, **kw)
 
@@ -66,6 +67,19 @@ class Decide(unittest.TestCase):
         self.assertEqual(self.d(s, t, streak=2)["stake"], 1.0)
         self.assertEqual(self.d(s, t, ok=False)["stake"], 1.0)
         self.assertEqual(self.d(s, t, bal=None)["stake"], 1.0)
+
+    def test_marge_minimum(self):
+        def go(wins, edge=2.0):              # 1 min : wins/300, autres durées à 50 %
+            return self.d(signals(300, {"1": wins}), edge=edge)
+        self.assertFalse(go(160)["trade"])   # environ 53 % : au-dessus du seuil, mais trop juste
+        self.assertTrue(go(160, 0.0)["trade"])
+        self.assertTrue(go(180)["trade"])
+        self.assertFalse(self.d([], edge=2.0)["trade"])
+
+    def test_durée_habituelle_trop_juste(self):
+        # la durée habituelle (1 min) n'a pas la marge, une autre à peine meilleure l'a
+        r = self.d(signals(1000, {"1": 541, "3": 546}), edge=2.0)
+        self.assertEqual((r["trade"], r["expiry"]), (True, 180), r)
 
     def test_refuse_un_signal_perdant(self):
         self.assertFalse(self.d(signals(300, dict.fromkeys("1235", 90)))["trade"])
@@ -121,7 +135,7 @@ class Engine(unittest.IsolatedAsyncioTestCase):
         d = tempfile.mkdtemp()
         c = Settings()
         c.strategy, c.timeframe, c.expiry, c.smart, c.martingale = "adaptative", 60, 60, True, False
-        c.stake, c.max_stake, c.max_price_gap = 1.0, 5.0, .05
+        c.stake, c.max_stake, c.max_price_gap, c.min_edge = 1.0, 5.0, .05, -100.0
         old = engine_mod.STRATEGY_FILE
         engine_mod.STRATEGY_FILE = os.path.join(d, "s.txt")
         self.addCleanup(setattr, engine_mod, "STRATEGY_FILE", old)
@@ -206,6 +220,58 @@ class Engine(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(all(y["time"] - x["time"] == tf for x, y in zip(k, k[1:])))
                     for x in k:              # prix fictif = heure UTC : aucune bougie décalée
                         self.assertEqual((x["open"], x["close"]), (x["time"], x["time"] + tf - 1))
+
+    async def test_refus_sans_ordre(self):
+        cl = Client()
+        e = self.make(cl)
+        e.cfg.min_edge = 2.0
+        await self.trade(e)
+        self.assertEqual((cl.orders, e.journal.rows, e.open_trades), ([], [], {}))
+        self.assertIn("marge trop faible", e.last_decision)
+
+    async def test_coupure_pendant_un_trade(self):
+        class Dead(Client):
+            async def check_win(self, tid, timeout_seconds=None):
+                await asyncio.sleep(3600)
+
+        class New(Broker):
+            async def wait_for_assets(self, timeout=None): pass
+            def is_demo(self): return True
+            async def get_closed_deal(self, tid):
+                return {"profit": .92, "openPrice": 100.0} if tid == "ID1" else None
+        e = self.make(Dead())
+        e.markets, e.cfg.po_ssid, new = {"A": 92}, "x", New()
+        old = engine_mod.PocketOptionAsync
+        engine_mod.PocketOptionAsync = lambda ssid: new
+        self.addCleanup(setattr, engine_mod, "PocketOptionAsync", old)
+        await e._try_trade("A", {**AN, "candle_time": 60})
+        await asyncio.sleep(.05)
+        self.assertTrue(e.in_trade)
+        e._sending = 1                       # ordre en cours d'envoi : on ne coupe pas
+        for _ in range(3):
+            await e._watchdog(0)
+        self.assertIsNot(e.client, new)
+        e._sending, e.stale_cycles = 0, 0
+        await e._watchdog(0)
+        self.assertIsNot(e.client, new)      # un seul scan vide ne suffit pas
+        await e._watchdog(0)
+        self.assertIs(e.client, new)
+        await asyncio.sleep(.05)
+        self.assertEqual([r["resultat"] for r in e.journal.rows], ["win"])
+        self.assertFalse(e.in_trade)
+
+    async def test_compte_reel_refuse_a_la_reconnexion(self):
+        class Real(Broker):
+            async def wait_for_assets(self, timeout=None): pass
+            async def shutdown(self): pass
+            def is_demo(self): return False
+        e = self.make(Client())
+        e.cfg.po_ssid, e.cfg.allow_real, before = "x", False, e.client
+        old = engine_mod.PocketOptionAsync
+        engine_mod.PocketOptionAsync = lambda ssid: Real()
+        self.addCleanup(setattr, engine_mod, "PocketOptionAsync", old)
+        self.assertFalse(await e._quick_connect())
+        self.assertIs(e.client, before)
 
     async def test_scan_complet(self):
         e = self.make(Broker(clock=60))

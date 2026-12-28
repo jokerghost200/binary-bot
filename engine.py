@@ -31,6 +31,7 @@ WARMUP = 60        # bougies chargées au premier passage (EMA 50 de la tendance
 REFRESH = 3        # bougies redemandées ensuite à chaque clôture
 KEEP = 120         # bougies gardées en mémoire par marché
 FETCH_TIMEOUT = 25
+STALE_LIMIT = 2    # scans vides de suite avant de se reconnecter
 STRATEGY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "strategie.txt")
 RESULT_RECOVERY = 300   # secondes passées à récupérer un résultat de trade en retard
 
@@ -75,6 +76,8 @@ class TradingEngine:
         self._ssid_warned = 0.0                        # dernière alerte « SSID non renouvelé »
         self.mg_level = 0                              # palier de martingale (0 = mise de base)
         self.cooldown: Dict[str, float] = {}           # actif -> fin de la pause après une perte
+        self._sending = 0                             # ordres en cours d'envoi
+        self._link = asyncio.Event()                  # déclenché quand la connexion est remplacée
         self._live_ids: set = set()                   # ordres en cours de suivi
         self._inflight: set = set()                   # marchés dont les bougies sont en cours de lecture
 
@@ -264,13 +267,41 @@ class TradingEngine:
         self.cfg.po_ssid = ssid
         log.info("SSID démo récupéré automatiquement (%s)", "nouveau" if changed else "inchangé")
 
+    async def _quick_connect(self) -> bool:
+        """Reconnexion rapide avec le SSID actuel, sans passer par le navigateur."""
+        if not self.cfg.po_ssid:
+            return False
+        client = PocketOptionAsync(self.cfg.po_ssid)
+        try:
+            await asyncio.wait_for(client.wait_for_assets(timeout=30), 35)
+            await asyncio.wait_for(client.balance(), 10)
+            demo = client.is_demo()
+            if not demo and not self.cfg.allow_real:
+                raise RuntimeError("compte réel non autorisé")
+        except Exception as e:
+            log.warning("Reconnexion rapide impossible (%s)", str(e)[:120] or type(e).__name__)
+            try:
+                await asyncio.wait_for(client.shutdown(), 10)
+            except Exception:
+                pass
+            return False
+        self.client, self.demo = client, demo
+        await self._sync_clock()
+        return True
+
     async def _reconnect(self) -> bool:
         log.warning("Aucune donnée depuis %d bougies : reconnexion…", self.stale_cycles)
         try:
             await asyncio.wait_for(self.client.shutdown(), 10)
         except Exception:
             pass
+        self._link.set()                 # les résultats attendus sur l'ancienne connexion repartent
+        self._link = asyncio.Event()
+        self._inflight.clear()
         self.cache.clear()
+        if await self._quick_connect():
+            log.info("Reconnexion réussie (même SSID)")
+            return True
         try:
             await asyncio.wait_for(self.connect(), 480)  # inclut une éventuelle connexion manuelle
             log.info("Reconnexion réussie")
@@ -289,16 +320,18 @@ class TradingEngine:
             self.dead_notified = False
             return
         self.stale_cycles += 1
-        if self.stale_cycles % 3 != 0 or self.in_trade:
-            return
-        if await self._reconnect():
+        if self.stale_cycles < STALE_LIMIT or self._sending:
+            return                       # jamais de coupure pendant l'envoi d'un ordre
+        ok = await self._reconnect()
+        self.stale_cycles = 0 if ok else STALE_LIMIT - 1     # échec : nouvel essai au prochain scan vide
+        if ok:
             await self.notify("🔄 <b>Connexion Pocket Option rétablie</b> automatiquement.")
         elif not self.dead_notified:
             self.dead_notified = True
             await self.notify(
                 "🚫 <b>Pocket Option ne répond plus</b> et la reconnexion échoue.\n"
                 "Le SSID a probablement expiré : récupère-en un nouveau (compte démo), "
-                "mets-le dans .env puis relance le bot. Je réessaie toutes les 3 minutes."
+                "mets-le dans .env puis relance le bot. Je réessaie à chaque scan."
             )
 
     async def close(self) -> None:
@@ -341,6 +374,18 @@ class TradingEngine:
         return (f"🎲 Martingale palier {self.mg_level}/{c.martingale_steps} : "
                 f"prochaine mise <b>{self.next_stake()}</b>")
 
+    async def _until_cut(self, call):
+        """Attend `call`, sauf si la connexion est remplacée entre-temps (ConnectionError)."""
+        work, cut = asyncio.ensure_future(call), asyncio.ensure_future(self._link.wait())
+        try:
+            await asyncio.wait({work, cut}, return_when=asyncio.FIRST_COMPLETED)
+            if work.done():
+                return work.result()
+            raise ConnectionError("connexion remplacée")
+        finally:
+            work.cancel()
+            cut.cancel()
+
     async def _wait_result(self, trade_id: str, asset: str, stake: float,
                            first_wait: Optional[int] = None):
         """Attend le résultat d'un trade. Si Pocket Option tarde (connexion lente),
@@ -359,12 +404,15 @@ class TradingEngine:
                 profit = -stake
             return result, profit, deal_info(t)
 
+        opened = time.time()
         try:
-            res = await self.client.check_win(trade_id, timeout_seconds=first_wait or self.cfg.expiry + 60)
+            res = await self._until_cut(self.client.check_win(
+                trade_id, timeout_seconds=first_wait or self.cfg.expiry + 60))
             return (res.result or "draw"), (res.profit or 0.0), deal_info(res)
         except Exception as e:
             log.warning("Résultat %s en retard (%s), récupération en cours…", asset, type(e).__name__)
-        end = time.time() + RESULT_RECOVERY
+        # si la connexion a été remplacée en plein trade, on compte à partir de sa fin prévue
+        end = max(time.time(), opened + (first_wait or self.cfg.expiry + 60) - 60) + RESULT_RECOVERY
         while time.time() < end:
             client = self.client          # peut avoir changé après une reconnexion
             try:
@@ -678,6 +726,7 @@ class TradingEngine:
                 payout = await self.client.payout(asset)
             fn = self.client.buy if direction == "call" else self.client.sell
             order_time = time.time()
+            self._sending += 1
             try:
                 trade_id, deal = await fn(asset, stake, expiry)
             except Exception:
@@ -685,6 +734,8 @@ class TradingEngine:
                 if not trade_id:
                     raise
                 log.warning("Ordre %s sans réponse mais bien exécuté : retrouvé (id=%s)", asset, trade_id)
+            finally:
+                self._sending -= 1
             self._live_ids.add(trade_id)
             if candle_price:
                 self._check_price(asset, candle_price, deal)

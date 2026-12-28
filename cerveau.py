@@ -8,6 +8,7 @@ MISE :
   • avantage non prouvé               -> mise de base ;
   • avantage prouvé (même l'estimation prudente dépasse le seuil de rentabilité ET les
     vrais trades le confirment)       -> mise augmentée (Kelly prudent), jamais > MAX_STAKE ;
+  • gain estimé trop proche du seuil (moins de MIN_EDGE points) -> pas de trade ;
   • signal prouvé perdant à toutes les durées -> pas de trade ;
   • après 2 pertes de suite, ou si les prix lus ne collent pas à ceux du courtier
                                       -> retour à la mise de base.
@@ -90,14 +91,19 @@ def decide(cfg, an: Dict, asset: str, payout: float, signals: List[Dict], trades
     est = estimate(signals, key, an.get("regime", ""), asset, now)
     usual = cfg.expiry if cfg.expiry in est else None
     best = max(est, key=lambda d: est[d]["p"])
-    if usual is not None and (est[best]["n"] < MIN_SWITCH or est[best]["p"] - est[usual]["p"] < SWITCH):
+    need = be + cfg.min_edge / 100
+    if usual is not None and (est[best]["n"] < MIN_SWITCH or (
+            est[usual]["p"] >= need and est[best]["p"] - est[usual]["p"] < SWITCH)):
         best = usual                       # trop peu de données ou différence trop faible
     e = est[best]
     out = {"expiry": best, "stake": cfg.stake, "p": e["p"], "trade": True}
-    info = f"{best // 60} min : {100 * e['p']:.0f}% estimé sur {e['n']} signaux (seuil {100 * be:.0f}%)"
+    info = f"{best // 60} min : {100 * e['p']:.1f}% estimé sur {e['n']} signaux (seuil {100 * be:.1f}%)"
 
     if all(x["high"] < be and x["poids"] >= MIN_SKIP for x in est.values()):
         return {**out, "trade": False, "raison": f"signal perdant à toutes les durées, {info}"}
+
+    if e["p"] < need:
+        return {**out, "trade": False, "raison": f"{info} · marge trop faible (il faut {100 * need:.1f}%)"}
 
     w, n = real_record(trades, key)
     if e["low"] <= be:

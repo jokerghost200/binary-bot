@@ -286,7 +286,8 @@ async def view_cerveau(e: TradingEngine):
     be = cerveau.breakeven(c.min_payout)
     text = (f"🧠 <b>Cerveau : {'actif' if c.smart else 'arrêté'}</b>\n{SEP}\n"
             f"Il choisit la durée et la mise ({c.stake:g} à {c.max_stake:g}) de chaque trade auto.\n"
-            f"Seuil de rentabilité : <b>{100 * be:.0f}%</b>\n\n")
+            f"Seuil de rentabilité : <b>{100 * be:.1f}%</b>  ·  il trade à partir de "
+            f"<b>{100 * be + c.min_edge:.1f}%</b>\n\n")
     regimes = {"triple": ("triple",), "retournement": ("range",),
                "tendance": ("tendance",)}.get(c.strategy, ("range", "tendance"))
     for reg in regimes:
