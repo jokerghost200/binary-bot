@@ -325,6 +325,110 @@ def analyze_triple(candles: List[Dict], cfg) -> Optional[Dict]:
     }
 
 
+# ---------------------------------------------------------------- niveaux (support / résistance)
+NIVEAUX = {"rebond": "rebond sur un niveau", "retrace": "retracement après cassure",
+           "contact": "vers le prochain niveau"}
+
+
+def _pivots(h: List[float], l: List[float], side: int = 2) -> Tuple[List[int], List[int]]:
+    """Sommets et creux confirmés : plus hauts / plus bas que les `side` bougies de chaque côté."""
+    tops, lows = [], []
+    for i in range(side, len(h) - side):
+        if h[i] == max(h[i - side:i + side + 1]):
+            tops.append(i)
+        if l[i] == min(l[i - side:i + side + 1]):
+            lows.append(i)
+    return tops, lows
+
+
+def _levels(h: List[float], l: List[float], atr: float) -> List[Dict]:
+    """Zones où le prix a déjà réagi : les sommets et creux proches (moins d'un demi-ATR)
+    sont regroupés. `n` = nombre de réactions, `bas`/`haut` = limites de la zone."""
+    tops, lows = _pivots(h, l)
+    zones: List[Dict] = []
+    for p in sorted([h[i] for i in tops] + [l[i] for i in lows]):
+        if zones and p - zones[-1]["bas"] <= 0.5 * atr:
+            zones[-1]["haut"] = p
+            zones[-1]["n"] += 1
+        else:
+            zones.append({"bas": p, "haut": p, "n": 1})
+    return zones
+
+
+def analyze_niveaux(candles: List[Dict], cfg) -> Optional[Dict]:
+    """Support / résistance avec cassure et retracement, bougies de 1 min (strategie.txt).
+    Les règles du texte sont floues ; voici leur traduction exacte. Chaque cas vaut aussi
+    dans l'autre sens. Un niveau est « solide » à partir de 2 réactions.
+      contact  : forte baisse, support pas encore touché juste en dessous -> PUT vers lui
+      rebond   : la bougie touche un support solide et clôture au-dessus, en vert -> CALL
+                 (y compris la fausse cassure : passage sous le niveau, puis retour)
+      retrace  : résistance solide cassée, puis la hausse s'essouffle -> PUT sur le retour
+    Pas de trade pour « se refaire » : le texte lui-même le déconseille."""
+    if len(candles) < 45:
+        return None
+    o = [float(c["open"]) for c in candles]
+    h = [float(c["high"]) for c in candles]
+    l = [float(c["low"]) for c in candles]
+    cl = [float(c["close"]) for c in candles]
+    tr = [max(h[i] - l[i], abs(h[i] - cl[i - 1]), abs(l[i] - cl[i - 1])) for i in range(len(cl) - 14, len(cl))]
+    atr = sum(tr) / len(tr) or 1e-12
+    step = price_step(h[-30:] + l[-30:] + cl[-30:]) or 1e-12
+    e20 = ema(cl, 20)
+    slope = (e20[-1] - e20[-10]) / atr            # avancée de la moyenne en 9 bougies, en ATR
+    trend = 1 if slope > 1 and cl[-1] > e20[-1] else -1 if slope < -1 and cl[-1] < e20[-1] else 0
+
+    def setup(sg: int) -> Tuple[Optional[str], int]:
+        """Cas trouvé pour un CALL ; sg = -1 retourne le graphique pour chercher les PUT."""
+        O, C = [sg * x for x in o], [sg * x for x in cl]
+        H, L = (h, l) if sg == 1 else ([-x for x in l], [-x for x in h])
+        zones = _levels(H[:-4], L[:-4], atr)      # niveaux connus avant les 4 dernières bougies
+        solid = [z for z in zones if z["n"] >= 2]
+        body, rng = C[-1] - O[-1], (H[-1] - L[-1]) or 1e-12
+        t = sg * trend
+        # rebond sur un support solide (pas contre une forte baisse)
+        for z in solid:
+            if t >= 0 and L[-1] <= z["haut"] + 0.1 * atr and C[-1] > z["haut"] and body > 0 \
+                    and min(C[-6:-1]) > z["bas"] - atr and max(C[-6:-1]) > z["haut"]:
+                wick = (min(O[-1], C[-1]) - L[-1]) / rng >= 0.4
+                return "rebond", 2 + (z["n"] >= 3) + wick + (t > 0)
+        # support cassé vers le bas, puis la baisse s'essouffle : on joue le petit retour
+        for z in solid:
+            broke = any(C[i - 1] >= z["bas"] > C[i] for i in (-4, -3, -2))
+            if broke and C[-1] < z["bas"] and C[-2] < O[-2] and C[-1] <= O[-1]:
+                small = abs(body) <= 0.5 * abs(C[-2] - O[-2])
+                wick = (min(O[-1], C[-1]) - L[-1]) / rng >= 0.4
+                if small or wick:
+                    return "retrace", 2 + (z["n"] >= 3) + (small and wick) + (t >= 0)
+        # forte hausse, résistance pas encore touchée juste au-dessus : on vise le contact
+        if t > 0 and body > 0:
+            above = [z for z in zones if z["bas"] > C[-1]]
+            if above:
+                z = min(above, key=lambda x: x["bas"])
+                if 0.3 * atr <= z["bas"] - C[-1] <= 1.5 * atr and max(H[-4:]) < z["bas"]:
+                    return "contact", 2 + (z["n"] >= 3) + (body / rng >= 0.6) + (sg * slope > 2)
+        return None, 0
+
+    (kc, sc), (kp, sp) = setup(1), setup(-1)
+    direction = None
+    if kc and not kp:
+        direction = "call"
+    elif kp and not kc:                           # deux signaux contraires : on s'abstient
+        direction = "put"
+    raw, blocked = direction, None
+    if direction and atr / step < cfg.min_atr_ticks:
+        blocked, direction = f"marché trop plat (bougie moyenne = {atr / step:.1f} pas de prix)", None
+    bb = bollinger(cl, 20, 2.0)
+    ax = adx(h, l, cl, 14)[0]
+    return {
+        "direction": direction, "raw_direction": raw,
+        "score": (sc if raw == "call" else sp) if raw else 0, "score_max": 5,
+        "rsi": rsi(cl, cfg.rsi_period)[-1], "bb_pos": (cl[-1] - bb[0]) / ((bb[2] - bb[0]) or 1e-12),
+        "adx": ax[-1], "regime": (kc if raw == "call" else kp) if raw else "niveaux",
+        "htf": {1: "up", -1: "down", 0: "flat"}[trend], "blocked": blocked,
+        "trend": "up" if slope > 0 else "down",
+    }
+
+
 # ---------------------------------------------------------------- menu des stratégies
 # clé -> (nom affiché, description, fonction d'analyse). Pour en ajouter une : écrire une
 # fonction (bougies, cfg) -> dict au même format qu'analyze_adaptative, puis une ligne ici.
@@ -334,9 +438,11 @@ STRATEGIES = {
     "tendance": ("📈 Tendance seule", "seulement quand une tendance est installée", _seulement("tendance")),
     "triple": ("🎬 Triple confirmation (vidéo)", "RSI 5 + Alligator + ZigZag",
                analyze_triple),
+    "niveaux": ("🧱 Niveaux (support / résistance)", "rebond, retracement après cassure, contact",
+                analyze_niveaux),
 }
 # Durées propres à une stratégie (secondes) ; les autres gardent TIMEFRAME et EXPIRY du .env.
-TIMES = {"triple": {"timeframe": 30, "expiry": 300}}
+TIMES = {"triple": {"timeframe": 30, "expiry": 300}, "niveaux": {"timeframe": 60, "expiry": 60}}
 DEFAULT = "adaptative"
 
 

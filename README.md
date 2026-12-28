@@ -63,7 +63,7 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 | Commande | Action |
 |---|---|
 | `/go` / `/stop` | démarrer / arrêter le trading auto |
-| `/strategie` | choisir la stratégie (adaptative, retournement, tendance, triple confirmation) |
+| `/strategie` | choisir la stratégie (adaptative, retournement, tendance, triple confirmation, niveaux) |
 | `/cerveau on\|off` | mise et durée choisies par le bot, avec ses estimations |
 | `/status` | mode, solde, actif, indicateurs |
 | `/stats` | trades, taux de réussite, P&L du jour |
@@ -112,6 +112,11 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
   RSI 5, Alligator 4-3-2 et ZigZag 3-6-2 doivent aller dans le même sens. Réglages possibles dans `.env` :
   `VIDEO_RSI_LOW` (50), `VIDEO_RSI_HIGH` (70), `VIDEO_WINDOW` (5 bougies entre la première et la dernière confirmation).
 
+- **Niveaux** (support / résistance, bougies de 1 min) : zones où le prix a déjà réagi au moins 2 fois. Trois cas, dans
+  les deux sens : `rebond` (touche le niveau et repart, fausse cassure comprise), `retrace` (cassure qui s'essouffle, on
+  joue le petit retour), `contact` (tendance forte vers un niveau pas encore touché). Pas de trade « pour se refaire ».
+  Test du 28/12/2026 sur 21 680 bougies (10 marchés OTC, 36 h) : environ 50 % de réussite, donc aucun avantage prouvé
+  (il faut 52,1 %). Même résultat pour l'adaptative.
 - **Stratégie adaptative** (`strategy.py`) : à chaque bougie, l'ADX mesure la force de la tendance.
   - **Range** (ADX < `ADX_TREND`) : on joue le **retournement** (RSI qui sort de survente/surachat,
     rejet de bande de Bollinger, mèche, couleur de bougie).

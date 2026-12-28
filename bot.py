@@ -144,7 +144,7 @@ async def view_menu(e: TradingEngine):
         f"💰 Solde : <b>{bal}</b>\n"
         f"📊 Aujourd'hui : <b>{h['pnl']:+.2f}</b>  ·  {h['trades']} trades  ·  {winrate(h['wins'], decided)}\n"
         f"📍 Positions : <b>{len(e.open_trades)}/{c.max_open_trades}</b>\n"
-        f"🎯 Mise {c.stake}  ·  {'3 confirmations' if c.strategy == 'triple' else f'score ≥ {c.min_score}/7'}  ·  payout ≥ {c.min_payout}%\n"
+        f"🎯 Mise {c.stake}  ·  {'3 confirmations' if c.strategy == 'triple' else 'support / résistance' if c.strategy == 'niveaux' else f'score ≥ {c.min_score}/7'}  ·  payout ≥ {c.min_payout}%\n"
         f"{mg_line(e)}\n"
         f"Stratégie : <b>{strategy.STRATEGIES[c.strategy][0]}</b>\n"
     )
@@ -215,7 +215,8 @@ async def view_marches(e: TradingEngine):
         tag = " 🧠" if a in blocked else (" 📍" if a in e.open_trades else "")
         if an:
             sig = {"call": "⬆", "put": "⬇"}.get(an["direction"], " ")
-            reg = {"tendance": "T", "triple": "3"}.get(an.get("regime"), "R")
+            reg = {"tendance": "T", "triple": "3", "niveaux": "N", "rebond": "N",
+                   "retrace": "N", "contact": "N"}.get(an.get("regime"), "R")
             lines.append(f"{short(a)[:12]:<12}{p:>3} {an['rsi']:>4.0f} {an.get('adx', 0):>4.0f} "
                          f"{reg} {an['score']}{sig}{tag}")
         else:
@@ -223,7 +224,7 @@ async def view_marches(e: TradingEngine):
     text = (
         f"🌍 <b>{len(e.markets)} marchés suivis</b> (payout ≥ {settings.min_payout}%)\n"
         f"<pre>{esc(chr(10).join(lines))}</pre>\n"
-        f"<i>* = OTC · R = range (retournement) · T = tendance (suivi) · 3 = triple confirmation (score sur 3) · Sc = score/7 · "
+        f"<i>* = OTC · R = range (retournement) · T = tendance (suivi) · 3 = triple confirmation (score sur 3) · N = niveaux (score sur 5) · Sc = score/7 · "
         f"⬆⬇ signal · 📍 position · 🧠 écarté</i>"
     )
     return text, kb(nav("v:marches"))
@@ -255,7 +256,7 @@ async def view_perf(e: TradingEngine):
     text = (
         f"📈 <b>Performance</b>\n<i>{esc(j.global_stats())}</i>\n\n"
         f"<b>Par marché</b>\n<pre>{_table(j, 'actif', 12)}</pre>\n"
-        f"<b>Par régime</b>\n<pre>{_table(j, 'regime', 4)}</pre>\n"
+        f"<b>Par régime</b>\n<pre>{_table(j, 'regime', 8)}</pre>\n"
         f"<b>Par tendance de fond</b>\n<pre>{_table(j, 'fond', 4)}</pre>\n"
         f"<b>Par score</b>\n<pre>{_table(j, 'score', 8)}</pre>\n"
         f"<b>Par heure</b>\n<pre>{_table(j, 'heure', 24)}</pre>"
@@ -288,7 +289,7 @@ async def view_cerveau(e: TradingEngine):
             f"Il choisit la durée et la mise ({c.stake:g} à {c.max_stake:g}) de chaque trade auto.\n"
             f"Seuil de rentabilité : <b>{100 * be:.1f}%</b>  ·  il trade à partir de "
             f"<b>{100 * be + c.min_edge:.1f}%</b>\n\n")
-    regimes = {"triple": ("triple",), "retournement": ("range",),
+    regimes = {"triple": ("triple",), "niveaux": ("rebond", "retrace", "contact"), "retournement": ("range",),
                "tendance": ("tendance",)}.get(c.strategy, ("range", "tendance"))
     for reg in regimes:
         lines = [f"{'durée':<7}{'gain':>5}{'prudent':>9}{'nb':>5}"]
@@ -402,6 +403,7 @@ async def view_virtuel(e: TradingEngine):
         text += "\n<i>Les premiers résultats arrivent environ 6 minutes après le premier signal.</i>"
     else:
         names = {"Range (retournement)": "Range", "Tendance (suivi)": "Tendance", "Triple confirmation": "Triple",
+                 "Niveaux : rebond": "Rebond", "Niveaux : retracement": "Retrace", "Niveaux : contact": "Contact",
                  "Signaux filtrés": "Filtrés",
                  "Tradés, depuis la clôture": "Clôture", "Tradés, depuis l'entrée réelle": "Entrée"}
         lines = []

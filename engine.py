@@ -751,6 +751,8 @@ class TradingEngine:
                     mode = "📈 suivi de tendance" if direction == "call" else "📉 suivi de tendance"
                 elif an.get("regime") == "triple":
                     mode = "🎬 triple confirmation"
+                elif an.get("regime") in strategy.NIVEAUX:
+                    mode = "🧱 " + strategy.NIVEAUX[an["regime"]]
                 else:
                     mode = "↩️ retournement (range)"
                 fond = {"up": "fond ↗", "down": "fond ↘", "flat": "fond →"}.get(an.get("htf"), "fond ?")

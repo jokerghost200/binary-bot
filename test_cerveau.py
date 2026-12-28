@@ -1,6 +1,7 @@
 """Tests du cerveau et du moteur, sans connexion : python -m unittest test_cerveau"""
 import asyncio
 import os
+import random
 import tempfile
 import time
 import unittest
@@ -10,6 +11,7 @@ from types import SimpleNamespace as NS
 import cerveau
 import engine as engine_mod
 import prix
+import strategy
 from config import Settings
 from engine import TradingEngine
 from journal import Journal
@@ -89,6 +91,65 @@ class Decide(unittest.TestCase):
         for r in s:
             r["statut"] = "filtré : x"
         self.assertAlmostEqual(self.d(s)["p"], .5)
+
+
+def bougie(o, c, h=None, l=None):
+    return {"open": o, "close": c, "high": max(o, c) + .2 if h is None else h,
+            "low": min(o, c) - .2 if l is None else l}
+
+
+def vagues(n=48):
+    """Range entre un support à 100 et une résistance à 106 (6 bougies par trajet)."""
+    out, p = [], 100.2
+    for i in range(n):
+        q = p + (.93 if i // 6 % 2 == 0 else -.93)
+        out.append(bougie(p, q))
+        p = q
+    return out
+
+
+def miroir(k):
+    return [{"open": 200 - x["open"], "close": 200 - x["close"], "high": 200 - x["low"],
+             "low": 200 - x["high"]} for x in k]
+
+
+class Niveaux(unittest.TestCase):
+    def go(self, k):
+        r = strategy.analyze_niveaux(k, NS(min_atr_ticks=0, rsi_period=14))
+        m = strategy.analyze_niveaux(miroir(k), NS(min_atr_ticks=0, rsi_period=14))
+        flip = {"call": "put", "put": "call", None: None}
+        self.assertEqual((flip[r["direction"]], r["regime"]), (m["direction"], m["regime"]))
+        return r["direction"], r["regime"]
+
+    def test_rebond_sur_support(self):
+        k = vagues(47)                       # descente vers 100
+        self.assertEqual(self.go(k + [bougie(100.9, 101.2, l=99.95)]), ("call", "rebond"))
+        self.assertEqual(self.go(k + [bougie(100.9, 101.2, l=99.2)]), ("call", "rebond"))   # fausse cassure
+
+    def test_retracement_apres_cassure(self):
+        k = vagues(54) + [bougie(105.8, 107.5), bougie(107.5, 109.0), bougie(109.0, 109.2)]
+        self.assertEqual(self.go(k), ("put", "retrace"))
+
+    def test_contact_dans_la_tendance(self):
+        k = [bougie(120 - i * .1, 119.9 - i * .1) for i in range(20)]
+        k += [bougie(118, 110), bougie(110, 104), bougie(104, 100.5), bougie(100.5, 108), bougie(108, 116)]
+        k += [bougie(116 - i * .6, 115.4 - i * .6) for i in range(24)]
+        self.assertEqual(self.go(k), ("put", "contact"))
+        self.assertEqual(self.go(k[:-1]), (None, "niveaux"))      # niveau encore trop loin
+
+    def test_symetrie_et_robustesse(self):
+        rnd, seen = random.Random(1), set()
+        for _ in range(400):
+            p, k = 100.0, []
+            for _ in range(60):
+                q = p + rnd.gauss(0, .5)
+                k.append(bougie(p, q, max(p, q) + abs(rnd.gauss(0, .2)), min(p, q) - abs(rnd.gauss(0, .2))))
+                p = q
+            seen.add(self.go(k)[1])
+        self.assertEqual(seen, {"rebond", "retrace", "contact", "niveaux"})
+        plat = [bougie(1.0, 1.0, 1.0, 1.0)] * 60
+        self.assertIsNone(strategy.analyze_niveaux(plat, NS(min_atr_ticks=4, rsi_period=14))["direction"])
+        self.assertIsNone(strategy.analyze_niveaux(plat[:30], NS(min_atr_ticks=4, rsi_period=14)))
 
 
 class Client:

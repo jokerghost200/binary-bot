@@ -205,7 +205,8 @@ class Shadow:
         out = []
         passe = self.stats(days, "regime", only="passe")
         for reg, label in (("range", "Range (retournement)"), ("tendance", "Tendance (suivi)"),
-                           ("triple", "Triple confirmation")):
+                           ("triple", "Triple confirmation"), ("rebond", "Niveaux : rebond"),
+                           ("retrace", "Niveaux : retracement"), ("contact", "Niveaux : contact")):
             if reg in passe:
                 out.append({"label": label, "cells": passe[reg]})
         filt = self.stats(days, "regime", only="filtre")
