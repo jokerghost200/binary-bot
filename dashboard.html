@@ -196,7 +196,7 @@
       <tbody id="virt"></tbody>
     </table>
     <div class="sub" style="margin-top:8px">Estimation sur tous les signaux des 7 derniers jours, tradés ou non (secondes : prix au moment de la détection
-      puis 5, 15 et 30 s après, d'après les ticks ; minutes : prix à la clôture de la bougie du signal puis 1, 2, 3 et 5 min après). En vert : au-dessus du seuil de rentabilité. Fiable à partir d'environ 100 signaux par ligne.</div>
+      puis 5, 15, 30 et 90 s après, d'après les ticks ; minutes : prix à la clôture de la bougie du signal puis 1, 2, 3 et 5 min après). En vert : au-dessus du seuil de rentabilité. Fiable à partir d'environ 100 signaux par ligne.</div>
   </section>
 
   <section class="card" style="margin-bottom:14px">
@@ -274,7 +274,7 @@ function render(s) {
     st.innerHTML = s.strategies.map(x => `<option value="${esc(x.key)}">${esc(x.label)}</option>`).join("");
   if (document.activeElement !== st) st.value = s.strategy;      // ne pas gêner un choix en cours
   $("stratDesc").textContent = (s.strategies.find(x => x.key === s.strategy) || {}).desc
-    + ` · bougies ${L.timeframe} s · trades ${L.smart ? "1 à 5 min (cerveau)" : L.expiry + " s"}`;
+    + ` · bougies ${L.timeframe} s · trades ${L.smart ? L.durations + " (cerveau)" : L.expiry + " s"}`;
 
   const lb = $("lockBox");
   if (d.locked) { lb.style.display = "block"; lb.className = "warnbox crit"; lb.textContent = "⛔ Verrou : " + d.locked; }
@@ -354,12 +354,12 @@ function render(s) {
   }).join("") : `<tr><td colspan="6" class="empty">Aucun trade enregistré.</td></tr>`;
   const V = s.virtual;
   $("vCount").textContent = `— ${V.count} signaux enregistrés, ${V.pending} en cours de suivi`;
-  const VC = ["5s", "15s", "30s", "1min", "2min", "3min", "5min"];
+  const VC = ["5s", "15s", "30s", "90s", "1min", "2min", "3min", "5min"];
   $("virtHead").innerHTML = "<th>Signaux</th>" + VC.map(c => `<th class="num">${c.replace("min", " min").replace("s", " s")}</th>`).join("");
   $("virt").innerHTML = V.rows.length ? V.rows.map(r => `<tr><td>${esc(r.label)}</td>` + VC.map(h => {
     const [w, n] = r.cells[h] || [0, 0], p = n ? 100 * w / n : null;
     return `<td class="num ${p == null ? "" : p >= be ? "up" : "down"}">${p == null ? "—" : fmt(p, 1) + " %"} <span class="sub">(${n})</span></td>`;
-  }).join("") + "</tr>").join("") : `<tr><td colspan="8" class="empty">Les premiers résultats arrivent environ 6 minutes après le premier signal.</td></tr>`;
+  }).join("") + "</tr>").join("") : `<tr><td colspan="9" class="empty">Les premiers résultats arrivent environ 6 minutes après le premier signal.</td></tr>`;
   document.querySelectorAll("#days tr.pick").forEach(r => r.onclick = () => setDay(r.dataset.d));
 
   $("perf").innerHTML = s.perf.length ? s.perf.map(p => {

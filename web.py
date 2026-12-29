@@ -13,6 +13,7 @@ from datetime import date as _date, datetime
 
 from aiohttp import web
 
+import cerveau
 import strategy
 
 log = logging.getLogger("web")
@@ -86,7 +87,8 @@ class Dashboard:
             "limits": {"max_trades": s.max_trades_per_day, "max_loss": s.max_daily_loss,
                        "max_consec": s.max_consecutive_losses, "max_open": s.max_open_trades,
                        "stake": s.stake, "max_stake": s.max_stake, "min_payout": s.min_payout,
-                       "min_score": s.min_score, "expiry": s.expiry, "smart": s.smart, "timeframe": s.timeframe},
+                       "min_score": s.min_score, "expiry": s.expiry, "smart": s.smart,
+                       "durations": f"{cerveau.label(s.durations[0])} à {cerveau.label(s.durations[-1])}", "timeframe": s.timeframe},
             "open": [{"asset": a, "stake": m} for a, m in e.open_trades.items()],
             "markets": markets,
             "trades": j.rows_on(day),

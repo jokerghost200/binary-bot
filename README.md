@@ -87,12 +87,13 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 - Pause après `MAX_CONSECUTIVE_LOSSES` pertes d'affilée.
 - `MAX_TRADES_PER_DAY` trades au maximum par jour.
 - Le bot ignore le signal si le payout est inférieur à `MIN_PAYOUT`.
+- `MARKETS=forex` (par défaut) : seulement les paires de monnaies. `MARKETS=tous` ajoute actions et cryptos.
 - Au plus `MAX_OPEN_TRADES` positions simultanées, jamais deux sur le même marché, sans martingale.
 - Les positions ouvertes comptent comme pertes potentielles dans la limite journalière.
 
 ## Cerveau : mise et durée automatiques (`cerveau.py`)
 
-- **Durée** : 1, 2, 3 ou 5 min, selon les résultats du suivi virtuel (stratégie, régime, marché ; le récent compte plus).
+- **Durée** : 5, 15, 30, 60 ou 90 s (`DUREES` dans `.env`, jusqu'à 300 s), selon les résultats du suivi virtuel (stratégie, régime, marché ; le récent compte plus).
 - **Mise** : `STAKE` par défaut. Elle monte (jusqu'à `MAX_STAKE`) seulement si l'avantage est prouvé par le suivi
   virtuel **et** par au moins 30 vrais trades. Retour à la mise de base après 2 pertes de suite.
 - **Point de départ** : les résultats de `backtest.py`, gardés dans `bilan_historique.json` (poids limité à 1 000 trades

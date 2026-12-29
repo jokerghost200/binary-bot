@@ -125,7 +125,8 @@ async def download(cfg, tfs: list, hours: float, before: float, count: int) -> t
                 raise SystemExit("Compte réel détecté : utilise le SSID du compte démo.")
             if not assets:
                 payouts = await client.payouts(timeout=15)
-                found = sorted((a for a, p in payouts.items() if a.endswith("_otc") and p >= cfg.min_payout),
+                found = sorted((a for a, p in payouts.items() if a.endswith("_otc") and p >= cfg.min_payout
+                                and cfg.allows(a)),
                                key=lambda a: (-payouts[a], a))[:count]
                 if not found:
                     raise SystemExit(f"Aucun marché OTC avec un payout d'au moins {cfg.min_payout} %.")
@@ -228,7 +229,8 @@ def report(results: list, be: float) -> list:
 def save_reference(results: list, cfg, start: float, end: float) -> list:
     """Transmet les résultats au cerveau (bilan_historique.json). Pour chaque stratégie, le test
     qui a le plus de trades est gardé, qu'il soit bon ou mauvais : un petit test chanceux ne
-    remplace pas un grand. Retourne les stratégies enregistrées."""
+    remplace pas un grand. Exception : un test d'au moins MIN_N trades sur les marchés choisis
+    (MARKETS) remplace un test fait sur d'autres marchés. Retourne les stratégies enregistrées."""
     sig, kept = cerveau.signature(cfg), {}
     try:
         with open(cerveau.REF_FILE, encoding="utf-8") as f:
@@ -247,10 +249,15 @@ def save_reference(results: list, cfg, start: float, end: float) -> list:
 
     def size(cas):
         return sum(n for cells in cas.values() for _, n in cells.values())
-    done = [k for k, cas in new.items() if size(cas) and size(cas) >= size(kept.get(k, {}).get("cas", {}))]
+    def better(k, n):
+        old = kept.get(k, {})
+        same = old.get("marches", "tous") == cfg.markets
+        return n > 0 and (n >= size(old.get("cas", {})) if same or not old else
+                          cfg.markets == "forex" and n >= MIN_N * len(HORIZONS))
+    done = [k for k, cas in new.items() if better(k, size(cas))]
     for k in done:
         kept[k] = {"debut": f"{datetime.fromtimestamp(start):%Y-%m-%d %H:%M}",
-                   "fin": f"{datetime.fromtimestamp(end):%Y-%m-%d %H:%M}", "cas": new[k]}
+                   "fin": f"{datetime.fromtimestamp(end):%Y-%m-%d %H:%M}", "marches": cfg.markets, "cas": new[k]}
     if done:
         with open(cerveau.REF_FILE + ".tmp", "w", encoding="utf-8") as f:
             json.dump({"signature": sig, "strategies": kept}, f, indent=1)
@@ -302,7 +309,7 @@ def main() -> None:
     if a.hors_ligne:
         end = int(time.time() - a.avant * 3600)
         start = int(end - a.heures * 3600)
-        assets = {tf: cached_assets(tf)[:a.marches] for tf in tfs}
+        assets = {tf: [x for x in cached_assets(tf) if cfg.allows(x)][:a.marches] for tf in tfs}
     else:
         if bot_running(int(os.getenv("WEB_PORT", "8080"))):
             raise SystemExit("Le bot tourne : arrête-le d'abord, ou utilise --hors-ligne.")

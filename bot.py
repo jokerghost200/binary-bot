@@ -296,9 +296,11 @@ async def view_cerveau(e: TradingEngine):
         text += (f"⚠️ <i>Pas de test sur l'historique pour ces règles : il observe {c.min_signals} signaux "
                  "de chaque type avant de trader (ou lance tester_strategies.bat).</i>\n\n")
     for reg in regimes:
-        lines = [f"{'durée':<7}{'gain':>5}{'prudent':>9}{'suivi':>7}{'histo':>7}"]
+        lines = [f"{'durée':<9}{'gain':>5}{'prudent':>9}{'suivi':>7}{'histo':>7}"]
         for d, x in cerveau.estimate(e.shadow.rows, c.strategy, reg, "", ref=ref).items():
-            lines.append(f"{d // 60} min  {100 * x['p']:>4.0f}%{100 * x['low']:>8.0f}%{x['n']:>7}{x['ref']:>7}")
+            if d not in c.durations:
+                continue
+            lines.append(f"{cerveau.label(d):<9}{100 * x['p']:>4.0f}%{100 * x['low']:>8.0f}%{x['n']:>7}{x['ref']:>7}")
         text += f"<b>{reg}</b>\n<pre>{esc(chr(10).join(lines))}</pre>\n"
     w, n = cerveau.real_record(e.journal.rows, c.strategy)
     prix = ("pas encore vérifiés" if not e.price_gap else "✅ conformes au courtier" if e.prices_ok()
@@ -411,7 +413,7 @@ async def view_virtuel(e: TradingEngine):
                  "Signaux filtrés": "Filtrés",
                  "Tradés, depuis la clôture": "Clôture", "Tradés, depuis l'entrée réelle": "Entrée"}
         lines = []
-        for cols in (("5s", "15s", "30s"), ("1min", "2min", "3min", "5min")):
+        for cols in (("5s", "15s", "30s", "90s"), ("1min", "2min", "3min", "5min")):
             lines.append(f"{'':<9}" + "".join(f"{c:>6}" for c in cols))
             for r in rows:
                 cells = "".join(f"{(f'{100 * r['cells'][c][0] / n:.0f}%' if (n := r['cells'][c][1]) else '—'):>6}" for c in cols)

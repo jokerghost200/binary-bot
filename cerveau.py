@@ -1,6 +1,7 @@
 """Cerveau : choisit la DURÉE et la MISE de chaque trade d'après ce qui a vraiment marché.
 
-DURÉE : chaque signal passé (tradé ou non) a été suivi à 1, 2, 3 et 5 min (signals.csv).
+DURÉE : chaque signal passé (tradé ou non) a été suivi de 5 s à 5 min (signals.csv) ; le
+  cerveau choisit parmi DUREES (5, 15, 30, 60 et 90 s).
   Pour chaque durée, on estime la probabilité de gain, d'abord pour la stratégie et son
   régime, puis pour le marché précis. Les résultats récents comptent plus. Le point de
   départ est le test sur l'historique (bilan_historique.json, écrit par backtest.py) ;
@@ -24,7 +25,9 @@ from datetime import datetime
 from math import sqrt
 from typing import Dict, List, Optional
 
-COLS = {60: "1", 120: "2", 180: "3", 300: "5"}   # durée (s) -> suffixe des colonnes r…/e…
+# durée (s) -> colonnes de signals.csv : depuis l'entrée réelle si tradé, sinon depuis le signal
+COLS = {5: ("x5", "s5"), 15: ("x15", "s15"), 30: ("x30", "s30"), 60: ("e1", "r1"), 90: ("x90", "s90"),
+        120: ("e2", "r2"), 180: ("e3", "r3"), 300: ("e5", "r5")}
 PRIOR = 200         # force du « 50 % par défaut » (équivalent en trades)
 PRIOR_ASSET = 200   # poids de l'estimation générale face à celle du marché
 MAX_REF = 1000      # poids maximum de l'historique : le suivi en direct peut le contredire
@@ -69,6 +72,12 @@ def reference(cfg) -> Dict[str, Dict[int, tuple]]:
         return {}
 
 
+def label(d: int) -> str:
+    """5 s, 1 min, 1 min 30"""
+    m, s = divmod(d, 60)
+    return f"{s} s" if not m else f"{m} min" + (f" {s:02d}" if s else "")
+
+
 def breakeven(payout: float) -> float:
     return 1 / (1 + payout / 100)
 
@@ -94,8 +103,8 @@ def estimate(rows: List[Dict], strategie: str, regime: str, asset: str,
         if (r.get("strategie") or "adaptative") != strategie and regime == "triple":
             continue
         w = _weight(r, now)
-        for d, k in COLS.items():
-            res = r.get("e" + k) if r.get("e" + k) in ("win", "loss") else r.get("r" + k)
+        for d, (real, virtual) in COLS.items():
+            res = r.get(real) if r.get(real) in ("win", "loss") else r.get(virtual)
             if res not in ("win", "loss"):
                 continue
             t = tot[d]
@@ -133,15 +142,18 @@ def decide(cfg, an: Dict, asset: str, payout: float, signals: List[Dict], trades
     be = breakeven(payout)
     key = an.get("strategie") or cfg.strategy
     est = estimate(signals, key, an.get("regime", ""), asset, now, ref)
+    est = {d: x for d, x in est.items() if d in cfg.durations}
     usual = cfg.expiry if cfg.expiry in est else None
-    best = max(est, key=lambda d: est[d]["p"])
+    # une durée encore trop peu mesurée n'est pas choisie : les autres gardent leur chance
+    known = [d for d in est if est[d]["n"] + est[d]["ref"] >= cfg.min_signals]
+    best = max(known or est, key=lambda d: est[d]["p"] if known else est[d]["n"] + est[d]["ref"])
     need = be + cfg.min_edge / 100
-    if usual is not None and (est[best]["n"] + est[best]["ref"] < MIN_SWITCH or (
+    if (usual in known or not known) and usual is not None and (est[best]["n"] + est[best]["ref"] < MIN_SWITCH or (
             est[usual]["p"] >= need and est[best]["p"] - est[usual]["p"] < SWITCH)):
         best = usual                       # trop peu de données ou différence trop faible
     e = est[best]
     out = {"expiry": best, "stake": cfg.stake, "p": e["p"], "trade": True}
-    info = f"{best // 60} min : {100 * e['p']:.1f}% estimé sur {e['n']} signaux"
+    info = f"{label(best)} : {100 * e['p']:.1f}% estimé sur {e['n']} signaux"
     if e["ref"]:
         info += f" et {e['ref']} trades d'historique"
     info += f" (seuil {100 * be:.1f}%)"

@@ -103,6 +103,8 @@ class TradingEngine:
         if times["timeframe"] != c.timeframe:
             self.cache.clear()                    # bougies d'une autre durée : à recharger
         c.timeframe, c.expiry = times["timeframe"], times["expiry"]
+        if c.expiry not in c.durations:           # durée non autorisée : la plus proche
+            c.expiry = min(c.durations, key=lambda d: abs(d - c.expiry))
 
     def set_strategy(self, key: str) -> bool:
         """Change la stratégie des prochains signaux ; les trades ouverts ne sont pas touchés.
@@ -457,7 +459,8 @@ class TradingEngine:
         les places libres vont aux autres, hors marchés écartés par l'apprentissage."""
         all_p = await self.client.payouts(timeout=15)
         blocked = self.journal.blocked_assets()
-        eligible = {a: p for a, p in all_p.items() if p >= self.cfg.min_payout and a not in blocked}
+        eligible = {a: p for a, p in all_p.items() if p >= self.cfg.min_payout and a not in blocked
+                    and self.cfg.allows(a)}
         keep = [a for a in self.markets if a in eligible]
         others = sorted((a for a in eligible if a not in keep), key=lambda a: (-eligible[a], a))
         chosen = (keep + others)[: self.cfg.max_markets]
@@ -468,11 +471,11 @@ class TradingEngine:
                 self.analysis.pop(a, None)
 
     async def _shadow_ticks(self, asset: str, candle_time: int) -> None:
-        """Suivi virtuel en secondes : 35 s après le signal, on lit les ticks du marché."""
-        await asyncio.sleep(35)
+        """Suivi virtuel en secondes : 95 s après le signal, on lit les ticks du marché."""
+        await asyncio.sleep(95)
         ticks = None
         try:
-            ticks = await asyncio.wait_for(self._ticks(asset, 90), 25)
+            ticks = await asyncio.wait_for(self._ticks(asset, 150), 25)
         except Exception as e:
             log.debug("Suivi virtuel %s : ticks indisponibles (%s)", asset, type(e).__name__)
         self.shadow.apply_ticks(asset, candle_time, ticks)
@@ -635,7 +638,7 @@ class TradingEngine:
 
         loaded = sum(1 for a in self.markets if a in self.cache)
         self.last_info = (
-            f"{len(self.markets)} marchés ≥{self.cfg.min_payout}% | {fresh} à jour"
+            f"{len(self.markets)} marchés {'forex ' if self.cfg.markets == 'forex' else ''}≥{self.cfg.min_payout}% | {fresh} à jour"
             f" ({loaded} chargés) | scan {time.time() - t0:.0f}s | {signals} signal(s)"
             f"{f' dont {late} trop tardif(s)' if late else ''} | "
             f"{len(self.open_trades)} position(s) ouverte(s)"
@@ -744,8 +747,10 @@ class TradingEngine:
                 entry_time = self.now()
                 self.shadow.set_entry(asset, candle, entry_time - (candle + timeframe))
                 asyncio.create_task(self._shadow_entry(asset, candle, entry_time))
-            log.info("TRADE %s %s mise=%s payout=%s%% score=%s id=%s",
-                     direction.upper(), asset, stake, payout, an.get("score"), trade_id)
+            log.info("TRADE %s %s mise=%s durée=%ss payout=%s%% score=%s id=%s",
+                     direction.upper(), asset, stake, expiry, payout, an.get("score"), trade_id)
+            # on attend le résultat tout de suite : un trade de 5 s peut finir avant l'envoi Telegram
+            waiting = asyncio.create_task(self._wait_result(trade_id, asset, stake, first_wait=expiry + 60))
             arrow = "🟢 <b>CALL ⬆️</b>" if direction == "call" else "🔴 <b>PUT ⬇️</b>"
             if an:
                 if an.get("regime") == "tendance":
@@ -770,7 +775,7 @@ class TradingEngine:
                 f"{why}\n"
                 f"📍 Positions {len(self.open_trades)}/{c.max_open_trades}"
             )
-            got = await self._wait_result(trade_id, asset, stake, first_wait=expiry + 60)
+            got = await waiting
             if got is None:
                 # Résultat introuvable : noté à part, sans toucher aux stats ni à la martingale
                 log.warning("RÉSULTAT %s introuvable (id=%s) : vérifie l'historique Pocket Option",
@@ -788,6 +793,12 @@ class TradingEngine:
                     "Pocket Option.</i>", reply_to=msg_id)
                 return
             result, profit, info = got
+            try:
+                lasted = float(info["cloture_courtier"]) - float(info["ouverture_courtier"])
+                if abs(lasted - expiry) > 2:
+                    log.warning("DURÉE %s : demandée %s s, appliquée par le courtier %.0f s", asset, expiry, lasted)
+            except (KeyError, TypeError, ValueError):
+                pass
             if candle_price:
                 self._check_price(asset, candle_price, {"openPrice": info.get("prix_ouverture")})
             # Mise à jour de l'état AVANT toute attente (envoi Telegram…) : sinon un signal

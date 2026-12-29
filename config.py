@@ -11,6 +11,17 @@ def _bool(name: str, default: bool = False) -> bool:
     return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "oui")
 
 
+DEVISES = set("AED ARS AUD BDT BHD BRL CAD CHF CLP CNH CNY COP CZK DKK DZD EGP EUR GBP HKD HUF IDR ILS INR "
+              "JOD JPY KES KRW KWD LBP MAD MXN MYR NGN NOK NZD OMR PEN PHP PKR PLN QAR RON RUB SAR SEK SGD "
+              "SYP THB TND TRY TWD UAH USD VND YER ZAR".split())
+
+
+def is_forex(asset: str) -> bool:
+    """EURUSD, AEDCNY_otc… : une paire de deux monnaies. Ni action, ni crypto, ni or."""
+    a = asset.removesuffix("_otc")
+    return len(a) == 6 and a[:3] in DEVISES and a[3:] in DEVISES
+
+
 @dataclass
 class Settings:
     # Telegram
@@ -42,6 +53,9 @@ class Settings:
     # Gestion du risque
     stake: float = float(os.getenv("STAKE", "1"))
     max_stake: float = float(os.getenv("MAX_STAKE", "5"))
+    # Durées de trade autorisées, en secondes (possibles : 5, 15, 30, 60, 90, 120, 180, 300)
+    durations: tuple = tuple(sorted({int(x) for x in os.getenv("DUREES", "5,15,30,60,90").split(",")}
+                                    & {5, 15, 30, 60, 90, 120, 180, 300})) or (60,)
     # Cerveau : choisit la durée et la mise de chaque trade auto (voir cerveau.py)
     smart: bool = _bool("SMART", True)
     # Marge minimum (en points de %) au-dessus du seuil de rentabilité pour prendre un trade
@@ -78,7 +92,12 @@ class Settings:
     # Force de tendance (ADX) à partir de laquelle on suit la tendance au lieu de jouer le retournement
     adx_trend: float = float(os.getenv("ADX_TREND", "25"))
     min_payout: int = int(os.getenv("MIN_PAYOUT", "92"))     # en % — seuls ces marchés sont tradés
+    markets: str = os.getenv("MARKETS", "forex").strip().lower()    # forex, ou tous (actions, cryptos…)
     max_markets: int = int(os.getenv("MAX_MARKETS", "10"))   # marchés suivis en même temps
+
+    def allows(self, asset: str) -> bool:
+        return self.markets != "forex" or is_forex(asset)
+
     # Un signal n'est tradé que s'il est détecté dans cette fraction de bougie après sa clôture
     max_signal_delay: float = float(os.getenv("MAX_SIGNAL_DELAY", "0.5"))
 

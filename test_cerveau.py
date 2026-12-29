@@ -12,7 +12,7 @@ import cerveau
 import engine as engine_mod
 import prix
 import strategy
-from config import Settings
+from config import Settings, is_forex
 from engine import TradingEngine
 from journal import Journal
 from shadow import Shadow
@@ -36,9 +36,11 @@ AN = {"regime": "tendance", "strategie": "adaptative", "direction": "call", "sco
 
 
 class Decide(unittest.TestCase):
-    def d(self, sig, tr=(), bal=1000, streak=0, ok=True, edge=-100.0, least=0, **kw):
+    def d(self, sig, tr=(), bal=1000, streak=0, ok=True, edge=-100.0, least=0,
+          durations=(60, 120, 180, 300), **kw):
         c = Settings()
         c.min_edge, c.min_signals = edge, least
+        c.durations = durations
         c.expiry, c.stake, c.max_stake, c.kelly_fraction = 60, 1.0, 5.0, .25
         return cerveau.decide(c, AN, "A", 92, sig, list(tr), bal, streak, ok, **kw)
 
@@ -104,6 +106,23 @@ class Decide(unittest.TestCase):
         self.assertFalse(self.d([], edge=2.0, least=200, ref={"range": good["tendance"]})["trade"])
         # l'historique est plafonné : beaucoup de mauvais résultats en direct l'emportent
         self.assertFalse(self.d(signals(600, {"1": 280}), edge=2.0, least=200, ref=good)["trade"])
+
+    def test_durees_courtes(self):
+        s = signals(300, {})
+        for i, r in enumerate(s):
+            r.update(s5="win" if i < 210 else "loss", s90="win" if i < 100 else "")
+        court = dict(edge=2.0, least=200, durations=(5, 15, 30, 60, 90))
+        r = self.d(s, **court)
+        self.assertEqual((r["trade"], r["expiry"]), (True, 5), r)
+        self.assertIn("5 s :", r["raison"])
+        for x in s:                          # 90 s : 100 gains sur 100, mais pas encore 200 mesures
+            x["s5"] = ""
+        r = self.d(s, **court)
+        self.assertEqual((r["trade"], r["expiry"]), (False, 60), r)
+        for x in s:                          # 5 min gagne toujours, mais n'est pas autorisé
+            x["r5"], x["s90"] = "win", ""
+        self.assertFalse(self.d(s, **court)["trade"])
+        self.assertEqual([cerveau.label(d) for d in (5, 60, 90)], ["5 s", "1 min", "1 min 30"])
 
     def test_rarement_trompe_par_le_hasard(self):
         # signaux tirés à pile ou face : le cerveau ne doit presque jamais trader
@@ -211,7 +230,9 @@ class Client:
 class Broker(Client):
     """Faux courtier en UTC+2 : le prix vaut l'heure UTC, l'historique s'arrête à maintenant et
     les bougies toutes faites ont 90 s de retard, comme sur Pocket Option."""
-    async def payouts(self, timeout=None): return {"A_otc": 92}
+    pays = {"A_otc": 92}
+
+    async def payouts(self, timeout=None): return self.pays
 
     async def candles(self, asset, period, count, end_time):
         now = int(time.time() + self.clock) + 7200
@@ -231,6 +252,7 @@ class Engine(unittest.IsolatedAsyncioTestCase):
         c = Settings()
         c.strategy, c.timeframe, c.expiry, c.smart, c.martingale = "adaptative", 60, 60, True, False
         c.stake, c.max_stake, c.max_price_gap, c.min_edge, c.min_signals = 1.0, 5.0, .05, -100.0, 0
+        c.markets, c.durations = "tous", (60, 120, 180, 300)
         old = engine_mod.STRATEGY_FILE
         engine_mod.STRATEGY_FILE = os.path.join(d, "s.txt")
         self.addCleanup(setattr, engine_mod, "STRATEGY_FILE", old)
@@ -264,6 +286,27 @@ class Engine(unittest.IsolatedAsyncioTestCase):
         r = e.journal.rows[-1]
         self.assertEqual((r["duree"], r["resultat"]), ("180", "win"))
         self.assertTrue(r["decision"] and e.prices_ok())
+
+    async def test_durees_autorisees(self):
+        e = self.make(Client())
+        e.cfg.durations = (5, 15, 30, 60, 90)
+        for key, want in (("triple", 90), ("niveaux", 60)):
+            e.cfg.strategy = key
+            e._apply_times()
+            self.assertEqual(e.cfg.expiry, want)
+
+    async def test_suivi_en_secondes(self):
+        e = self.make(Client())
+        sh, t0 = e.shadow, 1_000_000
+        sh.now = lambda: t0
+        sh.add("A", {**AN, "raw_direction": "call"}, 60, 100.0, "non pris")
+        price = lambda t: 101.0 if t - t0 < 20 else 99.0        # monte, puis baisse après 20 s
+        sh.set_entry("A", 60, 1.0)
+        sh.apply_ticks("A", 60, [(t0 - 1, 100.0)] + [(t0 + i, price(t0 + i)) for i in range(1, 61)])
+        p = sh.pending[0]
+        self.assertEqual([p.get(k) for k in ("s5", "s15", "s30", "s90")], ["win", "win", "loss", None])
+        sh.apply_entry_ticks("A", 60, t0 + 2, [(t0 + i, price(t0 + i) + i / 1000) for i in range(320)])
+        self.assertEqual([p[k] for k in ("x5", "x15", "x30", "x90", "e1")], ["win", "win", "loss", "loss", "loss"])
 
     async def test_cerveau_arrete(self):
         cl = Client()
@@ -367,6 +410,18 @@ class Engine(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(setattr, engine_mod, "PocketOptionAsync", old)
         self.assertFalse(await e._quick_connect())
         self.assertIs(e.client, before)
+
+    async def test_forex_seulement(self):
+        e = self.make(Broker())
+        e.cfg.max_markets = 20
+        e.client.pays = {"EURUSD_otc": 92, "AEDCNY_otc": 92, "GBPJPY": 93, "AUDCAD_otc": 91, "#AAPL_otc": 92,
+                         "AMZN_otc": 92, "BTCUSD_otc": 92, "ADA-USD_otc": 92, "XAUUSD_otc": 92}
+        await e._refresh_markets()
+        self.assertIn("BTCUSD_otc", e.markets)
+        e.cfg.markets = "forex"              # les marchés déjà suivis sont retirés aussi
+        await e._refresh_markets()
+        self.assertEqual(set(e.markets), {"EURUSD_otc", "AEDCNY_otc", "GBPJPY"})
+        self.assertFalse(is_forex("DOTUSD_otc"))
 
     async def test_scan_complet(self):
         e = self.make(Broker(clock=60))

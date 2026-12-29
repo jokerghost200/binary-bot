@@ -5,7 +5,7 @@ positions…), on note le prix à la clôture de la bougie du signal, puis le pr
 1, 2, 3 et 5 minutes plus tard. On sait ainsi quelle durée de trade aurait
 gagné, par régime (range / tendance) et selon que le signal était filtré ou non.
 
-Durées en SECONDES (5, 15, 30 s) : mesurées sur les ticks (prix seconde par
+Durées en SECONDES (5, 15, 30, 90 s) : mesurées sur les ticks (prix seconde par
 seconde), à partir du prix au moment exact où le bot a détecté le signal, donc
 au plus près d'une vraie entrée.
 
@@ -15,7 +15,7 @@ durées en minutes, donc la comparaison entre elles est juste.
 
 Pour les signaux TRADÉS, on mesure aussi 1, 2, 3 et 5 minutes à partir de
 l'ENTRÉE RÉELLE (instant où l'ordre est confirmé, sur les ticks) : colonnes
-e1…e5, avec le retard d'entrée en secondes dans « delai ».
+e1…e5 (et x5…x90 pour les secondes), avec le retard d'entrée en secondes dans « delai ».
 
 Les signaux résolus sont écrits dans signals.csv.
 """
@@ -27,11 +27,12 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
 HORIZONS = (1, 2, 3, 5)          # minutes (bougies)
-SECONDS = (5, 15, 30)            # secondes (ticks)
+SECONDS = (5, 15, 30, 90)          # secondes (ticks)
 # colonnes de résultat, dans l'ordre d'affichage : (clé CSV, libellé)
 COLS = [(f"s{s}", f"{s}s") for s in SECONDS] + [(f"r{h}", f"{h}min") for h in HORIZONS]
 FIELDS = ["date", "heure", "actif", "sens", "regime", "fond", "score", "adx", "statut", "prix"] + \
-         [k for k, _ in COLS] + ["delai", "prix_entree"] + [f"e{h}" for h in HORIZONS] + ["strategie"]
+         [k for k, _ in COLS] + ["delai", "prix_entree"] + [f"e{h}" for h in HORIZONS] + ["strategie"] + \
+         [f"x{s}" for s in SECONDS]
 
 
 def _res(entry: float, exit_: float, direction: str) -> str:
@@ -97,12 +98,11 @@ class Shadow:
             return last
 
         entry = at(p["detect"])
-        if entry is None or not pts or pts[-1][0] < p["detect"] + max(SECONDS):
-            return                      # ticks insuffisants : on laisse vide
+        if entry is None:
+            return
         for s in SECONDS:
-            exit_ = at(p["detect"] + s)
-            if exit_ is not None:
-                p[f"s{s}"] = _res(entry, exit_, p["sens"])
+            if pts[-1][0] >= p["detect"] + s:        # sinon ticks insuffisants : on laisse vide
+                p[f"s{s}"] = _res(entry, at(p["detect"] + s), p["sens"])
 
     def set_entry(self, asset: str, candle_time: int, delay: float) -> None:
         """L'ordre est passé : on attend ses mesures avant de clore le signal."""
@@ -130,6 +130,9 @@ class Shadow:
         for h in HORIZONS:
             if pts[-1][0] >= entry_time + h * 60:
                 p[f"e{h}"] = _res(entry, at(entry_time + h * 60), p["sens"])
+        for s in SECONDS:
+            if pts[-1][0] >= entry_time + s:
+                p[f"x{s}"] = _res(entry, at(entry_time + s), p["sens"])
 
     def set_statut(self, asset: str, candle_time: int, statut: str) -> None:
         for p in self.pending:

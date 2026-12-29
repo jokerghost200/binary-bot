@@ -122,6 +122,18 @@ class Verdict(unittest.TestCase):
         self.assertEqual(run(50, 25), ["niveaux"])
         self.assertEqual(cerveau.reference(c), {"rebond": {60: (25, 50)}})
 
+    def test_bilan_forex_remplace_tous_les_marches(self):
+        old = cerveau.REF_FILE
+        cerveau.REF_FILE = os.path.join(tempfile.mkdtemp(), "b.json")
+        self.addCleanup(setattr, cerveau, "REF_FILE", old)
+        c = Settings()
+
+        def run(n, marches):
+            c.markets = marches
+            return bt.save_reference([("niveaux", n, [("rebond", 60, i % 2 == 0) for i in range(n)])], c, 0, 1)
+        self.assertEqual([run(5000, "tous"), run(100, "forex"), run(1000, "forex"), run(900, "forex"),
+                          run(9000, "tous")], [["niveaux"], [], ["niveaux"], [], []])
+
 
 if __name__ == "__main__":
     unittest.main()
