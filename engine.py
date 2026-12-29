@@ -32,6 +32,7 @@ REFRESH = 3        # bougies redemandées ensuite à chaque clôture
 KEEP = 120         # bougies gardées en mémoire par marché
 FETCH_TIMEOUT = 25
 STALE_LIMIT = 2    # scans vides de suite avant de se reconnecter
+FULL_CONNECT_EVERY = 900      # secondes entre deux reconnexions complètes
 STRATEGY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "strategie.txt")
 RESULT_RECOVERY = 300   # secondes passées à récupérer un résultat de trade en retard
 
@@ -65,6 +66,7 @@ class TradingEngine:
         self.analysis: Dict[str, dict] = {}            # actif -> dernière analyse
         self.last_info = "premier scan en attente…"
         self.stale_cycles = 0
+        self._full_connect = 0.0        # dernière reconnexion complète
         self.dead_notified = False
         self._trade_lock = asyncio.Lock()
         self.clock_offset = 0.0                        # heure du serveur - heure du PC (secondes)
@@ -224,13 +226,13 @@ class TradingEngine:
                 except Exception:
                     pass
                 if i == attempts:
-                    if ssid_failed:
+                    if ssid_failed and not self.dead_notified:
                         await self.notify(SSID_HELP)
                     raise
                 wait = 15 * i
                 log.warning("Pocket Option ne répond pas (essai %d/%d : %s). Nouvel essai dans %ds…",
                             i, attempts, str(ex)[:120], wait)
-                if i == 2:
+                if i == 2 and not self.dead_notified:
                     await self.notify(
                         "⏳ <b>Pocket Option ne répond pas</b>, je réessaie.\n"
                         "<i>Vérifie qu'aucun onglet Pocket Option n'est ouvert dans Chrome "
@@ -304,6 +306,10 @@ class TradingEngine:
         if await self._quick_connect():
             log.info("Reconnexion réussie (même SSID)")
             return True
+        # connexion complète (navigateur, nouveau SSID) : longue, donc pas à chaque essai
+        if time.time() - self._full_connect < FULL_CONNECT_EVERY:
+            return False
+        self._full_connect = time.time()
         try:
             await asyncio.wait_for(self.connect(), 480)  # inclut une éventuelle connexion manuelle
             log.info("Reconnexion réussie")
@@ -315,7 +321,7 @@ class TradingEngine:
             return False
 
     async def _watchdog(self, fresh: int) -> None:
-        if fresh > 0 or not self.markets:
+        if fresh > 0:
             if self.dead_notified:
                 await self.notify("✅ <b>Données de marché rétablies</b>, le scan reprend.")
             self.stale_cycles = 0
@@ -332,8 +338,9 @@ class TradingEngine:
             self.dead_notified = True
             await self.notify(
                 "🚫 <b>Pocket Option ne répond plus</b> et la reconnexion échoue.\n"
-                "Le SSID a probablement expiré : récupère-en un nouveau (compte démo), "
-                "mets-le dans .env puis relance le bot. Je réessaie à chaque scan."
+                "Je réessaie à chaque scan et je te préviens dès que ça revient.\n"
+                "<i>Vérifie ta connexion internet. Si elle marche, le SSID a peut-être expiré : "
+                "relance le bot pour te reconnecter.</i>"
             )
 
     async def close(self) -> None:
@@ -560,7 +567,12 @@ class TradingEngine:
         candle_close = self._last_closed() + tf          # instant de clôture de la bougie
         stale_after = candle_close + tf * self.cfg.max_signal_delay
         deadline = candle_close + tf * 0.85              # au-delà on attend la bougie suivante
-        await self._refresh_markets()
+        try:
+            await self._refresh_markets()
+        except Exception as e:                    # connexion morte : compte comme un scan vide
+            log.warning("Liste des marchés indisponible (%s)", str(e)[:120] or type(e).__name__)
+            await self._watchdog(0)
+            return
         if tf != self.cfg.timeframe:              # stratégie changée : scan suivant
             return
         blocked = self.journal.blocked_assets()

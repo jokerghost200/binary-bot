@@ -103,7 +103,8 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 - **Refus** : pas de trade si le gain estimé ne dépasse pas le seuil de rentabilité d'au moins `MIN_EDGE` points
   (2 par défaut), ni si le signal est prouvé perdant. Les signaux refusés restent suivis virtuellement.
 - **Coupures** : après `STALE_LIMIT` scans vides (2), le bot se reconnecte même avec une position ouverte, puis
-  récupère son résultat. Il n'interrompt jamais l'envoi d'un ordre.
+  récupère son résultat. Il n'interrompt jamais l'envoi d'un ordre. Si la connexion ne revient pas, il réessaie à
+  chaque scan (avec un nouveau SSID toutes les 15 min) et n'envoie qu'un seul message.
 - **Prix** : le prix lu est comparé à celui du courtier à chaque ordre (`MAX_PRICE_GAP`, en %).
 - **Heure et prix à jour** (`prix.py`) : la bibliothèque renvoie des bougies vieilles de 2 h (erreur de fuseau) ; le bot
   lit donc les prix à l'heure du courtier. Les trades d'avant cette correction sont exclus de l'apprentissage.

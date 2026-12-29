@@ -398,6 +398,43 @@ class Engine(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["resultat"] for r in e.journal.rows], ["win"])
         self.assertFalse(e.in_trade)
 
+    async def test_connexion_morte_reessaie_jusquau_retour(self):
+        # panne du 29/12 : la liste des marchés échouait et le bot n'essayait plus de se reconnecter
+        class Dead(Client):
+            async def payouts(self, timeout=None): raise RuntimeError("Assets not initialized yet.")
+            async def shutdown(self): pass
+
+        class Down(Dead):
+            async def wait_for_assets(self, timeout=None): raise TimeoutError("pas de réseau")
+
+        class New(Broker):
+            async def wait_for_assets(self, timeout=None): pass
+            def is_demo(self): return True
+        e = self.make(Dead())
+        e.markets, e.cfg.po_ssid, e.cfg.auto_ssid = {}, "x", False
+        made, full, up = [], [], []
+
+        def make_client(ssid):
+            made.append(1)
+            return New() if up else Down()
+
+        async def connect():
+            full.append(1)
+            raise TimeoutError("pas de réseau")
+        old, e.connect = engine_mod.PocketOptionAsync, connect
+        engine_mod.PocketOptionAsync = make_client
+        self.addCleanup(setattr, engine_mod, "PocketOptionAsync", old)
+        for _ in range(10):
+            await e._scan()
+        self.assertEqual((len(made), len(full)), (9, 1))         # un essai par scan, dès le 2e
+        self.assertEqual(sum("ne répond plus" in m for m in self.msgs), 1)
+        up.append(1)
+        await e._scan()
+        self.assertIn("rétablie", self.msgs[-1])
+        await e._scan()
+        self.assertIn("1 à jour", e.last_info)
+        self.assertEqual((len(made), e.dead_notified, e.stale_cycles), (10, False, 0))
+
     async def test_compte_reel_refuse_a_la_reconnexion(self):
         class Real(Broker):
             async def wait_for_assets(self, timeout=None): pass
