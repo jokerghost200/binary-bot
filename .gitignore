@@ -7,3 +7,4 @@ signals.csv
 bot.log
 *.log
 *.log.*
+historique/

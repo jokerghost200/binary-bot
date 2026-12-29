@@ -95,6 +95,10 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 - **Durée** : 1, 2, 3 ou 5 min, selon les résultats du suivi virtuel (stratégie, régime, marché ; le récent compte plus).
 - **Mise** : `STAKE` par défaut. Elle monte (jusqu'à `MAX_STAKE`) seulement si l'avantage est prouvé par le suivi
   virtuel **et** par au moins 30 vrais trades. Retour à la mise de base après 2 pertes de suite.
+- **Point de départ** : les résultats de `backtest.py`, gardés dans `bilan_historique.json` (poids limité à 1 000 trades
+  par durée, pour que le suivi en direct puisse le contredire). Si les règles ou leurs réglages changent, ce bilan est
+  ignoré : il faut relancer le test.
+- **Observation** : aucun trade avant `MIN_SIGNALS` résultats (200), historique compris, pour chaque type de signal.
 - **Refus** : pas de trade si le gain estimé ne dépasse pas le seuil de rentabilité d'au moins `MIN_EDGE` points
   (2 par défaut), ni si le signal est prouvé perdant. Les signaux refusés restent suivis virtuellement.
 - **Coupures** : après `STALE_LIMIT` scans vides (2), le bot se reconnecte même avec une position ouverte, puis
@@ -104,6 +108,23 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
   lit donc les prix à l'heure du courtier. Les trades d'avant cette correction sont exclus de l'apprentissage.
 - Réglages : `SMART`, `KELLY_FRACTION`. Chaque décision est notée dans `trades.csv` (`duree`, `proba`, `decision`).
 - La martingale, si elle est activée, garde la main sur la mise.
+
+## Tester une stratégie sur l'historique (`backtest.py`)
+
+Bot arrêté, double-clic sur `tester_strategies.bat`, ou :
+
+```powershell
+.venv\Scripts\python backtest.py                       # toutes les stratégies, 24 h, 10 marchés
+.venv\Scripts\python backtest.py niveaux --heures 48   # une seule stratégie
+.venv\Scripts\python backtest.py --avant 48            # une période plus ancienne
+.venv\Scripts\python backtest.py --hors-ligne          # bougies déjà téléchargées
+```
+
+- Aucun ordre n'est passé. Les bougies sont gardées dans `historique/` et ne sont téléchargées qu'une fois.
+- **GAGNANT** : au-dessus du seuil de rentabilité, même en tenant compte du nombre de cases testées. **non prouvé** :
+  impossible à distinguer du hasard. **trop peu** : moins de 200 trades.
+- Les résultats sont transmis au cerveau ; pour chaque stratégie, le test qui a le plus de trades est gardé.
+- Un résultat GAGNANT doit être confirmé sur une autre période (`--avant`) avant d'y croire.
 
 ## Stratégie et apprentissage
 
@@ -115,8 +136,8 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 - **Niveaux** (support / résistance, bougies de 1 min) : zones où le prix a déjà réagi au moins 2 fois. Trois cas, dans
   les deux sens : `rebond` (touche le niveau et repart, fausse cassure comprise), `retrace` (cassure qui s'essouffle, on
   joue le petit retour), `contact` (tendance forte vers un niveau pas encore touché). Pas de trade « pour se refaire ».
-  Test du 28/12/2026 sur 21 680 bougies (10 marchés OTC, 36 h) : environ 50 % de réussite, donc aucun avantage prouvé
-  (il faut 52,1 %). Même résultat pour l'adaptative.
+  Test sur 43 200 bougies (10 marchés OTC, du 24 au 27/12/2026) : environ 50 % de réussite, sous le seuil de 52,1 %.
+  Même résultat pour l'adaptative.
 - **Stratégie adaptative** (`strategy.py`) : à chaque bougie, l'ADX mesure la force de la tendance.
   - **Range** (ADX < `ADX_TREND`) : on joue le **retournement** (RSI qui sort de survente/surachat,
     rejet de bande de Bollinger, mèche, couleur de bougie).
@@ -145,6 +166,7 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 - `bot.py` : commandes Telegram et démarrage
 - `engine.py` : connexion Pocket Option, boucle bougie par bougie, exécution des trades
 - `strategy.py` : indicateurs RSI/EMA et signaux (c'est le fichier à modifier pour changer de stratégie)
+- `backtest.py` : test des stratégies sur l'historique (`test_backtest.py` : tests)
 - `prix.py` : lecture des prix à jour et de l'heure du serveur
 - `cerveau.py` : choix de la mise et de la durée (`test_cerveau.py` : tests)
 - `risk.py` : limites et statistiques

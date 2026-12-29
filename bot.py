@@ -291,10 +291,14 @@ async def view_cerveau(e: TradingEngine):
             f"<b>{100 * be + c.min_edge:.1f}%</b>\n\n")
     regimes = {"triple": ("triple",), "niveaux": ("rebond", "retrace", "contact"), "retournement": ("range",),
                "tendance": ("tendance",)}.get(c.strategy, ("range", "tendance"))
+    ref = cerveau.reference(c)
+    if not any(reg in ref for reg in regimes):
+        text += (f"⚠️ <i>Pas de test sur l'historique pour ces règles : il observe {c.min_signals} signaux "
+                 "de chaque type avant de trader (ou lance tester_strategies.bat).</i>\n\n")
     for reg in regimes:
-        lines = [f"{'durée':<7}{'gain':>5}{'prudent':>9}{'nb':>5}"]
-        for d, x in cerveau.estimate(e.shadow.rows, c.strategy, reg, "").items():
-            lines.append(f"{d // 60} min  {100 * x['p']:>4.0f}%{100 * x['low']:>8.0f}%{x['n']:>5}")
+        lines = [f"{'durée':<7}{'gain':>5}{'prudent':>9}{'suivi':>7}{'histo':>7}"]
+        for d, x in cerveau.estimate(e.shadow.rows, c.strategy, reg, "", ref=ref).items():
+            lines.append(f"{d // 60} min  {100 * x['p']:>4.0f}%{100 * x['low']:>8.0f}%{x['n']:>7}{x['ref']:>7}")
         text += f"<b>{reg}</b>\n<pre>{esc(chr(10).join(lines))}</pre>\n"
     w, n = cerveau.real_record(e.journal.rows, c.strategy)
     prix = ("pas encore vérifiés" if not e.price_gap else "✅ conformes au courtier" if e.prices_ok()

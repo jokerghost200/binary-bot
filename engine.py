@@ -683,7 +683,8 @@ class TradingEngine:
             except Exception:
                 balance = None
             decision = cerveau.decide(c, an, asset, payout, self.shadow.rows, self.journal.rows,
-                                      balance, self.risk.consecutive_losses, self.prices_ok())
+                                      balance, self.risk.consecutive_losses, self.prices_ok(),
+                                      ref=cerveau.reference(c))
             self.last_decision = f"{asset} · {decision['raison']}"
             log.info("CERVEAU %s", self.last_decision)
             if not decision["trade"]:

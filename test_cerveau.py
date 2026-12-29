@@ -36,9 +36,9 @@ AN = {"regime": "tendance", "strategie": "adaptative", "direction": "call", "sco
 
 
 class Decide(unittest.TestCase):
-    def d(self, sig, tr=(), bal=1000, streak=0, ok=True, edge=-100.0, **kw):
+    def d(self, sig, tr=(), bal=1000, streak=0, ok=True, edge=-100.0, least=0, **kw):
         c = Settings()
-        c.min_edge = edge
+        c.min_edge, c.min_signals = edge, least
         c.expiry, c.stake, c.max_stake, c.kelly_fraction = 60, 1.0, 5.0, .25
         return cerveau.decide(c, AN, "A", 92, sig, list(tr), bal, streak, ok, **kw)
 
@@ -74,14 +74,48 @@ class Decide(unittest.TestCase):
         def go(wins, edge=2.0):              # 1 min : wins/300, autres durées à 50 %
             return self.d(signals(300, {"1": wins}), edge=edge)
         self.assertFalse(go(160)["trade"])   # environ 53 % : au-dessus du seuil, mais trop juste
-        self.assertTrue(go(160, 0.0)["trade"])
+        self.assertTrue(go(170, 0.0)["trade"])
+        self.assertFalse(go(170)["trade"])
         self.assertTrue(go(180)["trade"])
         self.assertFalse(self.d([], edge=2.0)["trade"])
 
     def test_durée_habituelle_trop_juste(self):
         # la durée habituelle (1 min) n'a pas la marge, une autre à peine meilleure l'a
-        r = self.d(signals(1000, {"1": 541, "3": 546}), edge=2.0)
+        r = self.d(signals(1000, {"1": 548, "3": 552}), edge=2.0)
         self.assertEqual((r["trade"], r["expiry"]), (True, 180), r)
+
+    def test_observe_avant_de_trader(self):
+        r = self.d(signals(199, {"1": 199}), least=200)
+        self.assertFalse(r["trade"])
+        self.assertIn("199/200", r["raison"])
+        self.assertTrue(self.d(signals(200, {"1": 200}), least=200)["trade"])
+
+    def test_session_du_29_decembre(self):
+        # 15 signaux, 11 gagnants : le cerveau avait tradé ; l'historique dit 50 %
+        ref = {"tendance": {h: (5000, 10000) for h in (60, 120, 180, 300)}}
+        for r in (ref, None):
+            self.assertFalse(self.d(signals(15, {"1": 11}), edge=2.0, least=200, ref=r)["trade"])
+
+    def test_historique_utilise(self):
+        good = {"tendance": {60: (5800, 10000)}}
+        r = self.d([], edge=2.0, least=200, ref=good)
+        self.assertTrue(r["trade"] and "10000 trades d'historique" in r["raison"], r)
+        self.assertEqual(r["stake"], 1.0)                # jamais de grosse mise sans vrais trades
+        self.assertFalse(self.d([], edge=2.0, least=200, ref={"range": good["tendance"]})["trade"])
+        # l'historique est plafonné : beaucoup de mauvais résultats en direct l'emportent
+        self.assertFalse(self.d(signals(600, {"1": 280}), edge=2.0, least=200, ref=good)["trade"])
+
+    def test_rarement_trompe_par_le_hasard(self):
+        # signaux tirés à pile ou face : le cerveau ne doit presque jamais trader
+        ref = {"tendance": {h: (5000, 10000) for h in (60, 120, 180, 300)}}
+        rnd, taken = random.Random(5), 0
+        for _ in range(100):
+            s = signals(300, {})
+            for x in s:
+                x["actif"] = rnd.choice("ABCDE")
+                x.update({"r" + k: rnd.choice(("win", "loss")) for k in "1235"})
+            taken += self.d(s, edge=2.0, least=200, ref=ref)["trade"]
+        self.assertLessEqual(taken, 5)
 
     def test_refuse_un_signal_perdant(self):
         self.assertFalse(self.d(signals(300, dict.fromkeys("1235", 90)))["trade"])
@@ -196,7 +230,7 @@ class Engine(unittest.IsolatedAsyncioTestCase):
         d = tempfile.mkdtemp()
         c = Settings()
         c.strategy, c.timeframe, c.expiry, c.smart, c.martingale = "adaptative", 60, 60, True, False
-        c.stake, c.max_stake, c.max_price_gap, c.min_edge = 1.0, 5.0, .05, -100.0
+        c.stake, c.max_stake, c.max_price_gap, c.min_edge, c.min_signals = 1.0, 5.0, .05, -100.0, 0
         old = engine_mod.STRATEGY_FILE
         engine_mod.STRATEGY_FILE = os.path.join(d, "s.txt")
         self.addCleanup(setattr, engine_mod, "STRATEGY_FILE", old)

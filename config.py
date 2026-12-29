@@ -46,6 +46,8 @@ class Settings:
     smart: bool = _bool("SMART", True)
     # Marge minimum (en points de %) au-dessus du seuil de rentabilité pour prendre un trade
     min_edge: float = float(os.getenv("MIN_EDGE", "2"))
+    # Résultats nécessaires (historique + suivi en direct) avant le premier trade d'un type de signal
+    min_signals: int = int(os.getenv("MIN_SIGNALS", "200"))
     kelly_fraction: float = float(os.getenv("KELLY_FRACTION", "0.25"))  # prudence de la mise
     # Écart maximum (%) entre le prix lu et le prix d'ouverture du courtier
     max_price_gap: float = float(os.getenv("MAX_PRICE_GAP", "0.05"))
