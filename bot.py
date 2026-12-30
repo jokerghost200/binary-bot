@@ -20,6 +20,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
                           Defaults, filters)
 
 import cerveau
+import fiches
 import strategy
 from config import settings
 from engine import TradingEngine
@@ -144,11 +145,12 @@ async def view_menu(e: TradingEngine):
         f"💰 Solde : <b>{bal}</b>\n"
         f"📊 Aujourd'hui : <b>{h['pnl']:+.2f}</b>  ·  {h['trades']} trades  ·  {winrate(h['wins'], decided)}\n"
         f"📍 Positions : <b>{len(e.open_trades)}/{c.max_open_trades}</b>\n"
-        f"🎯 Mise {c.stake}  ·  {'3 confirmations' if c.strategy == 'triple' else 'support / résistance' if c.strategy == 'niveaux' else f'score ≥ {c.min_score}/7'}  ·  payout ≥ {c.min_payout}%\n"
+        f"🎯 Mise {c.stake}  ·  {'règle de la fiche' if fiches.est_fiche(c.strategy) else '3 confirmations' if c.strategy == 'triple' else 'support / résistance' if c.strategy == 'niveaux' else f'score ≥ {c.min_score}/7'}  ·  payout ≥ {c.min_payout}%\n"
         f"{mg_line(e)}\n"
         f"Stratégie : <b>{strategy.STRATEGIES[c.strategy][0]}</b>\n"
     )
-    text += f"🧠 Cerveau : <b>{'actif' if c.smart else 'arrêté'}</b>\n"
+    text += (f"⏱ Durée : <b>{fiches.duree(c, c.strategy)}</b>\n🧠 Cerveau : <b>non utilisé avec cette fiche</b>\n"
+             if fiches.est_fiche(c.strategy) else f"🧠 Cerveau : <b>{'actif' if c.smart else 'arrêté'}</b>\n")
     if r.locked_reason:
         text += f"🔒 <b>Verrou :</b> {esc(r.locked_reason)}\n"
     text += f"{SEP}\n🛰 <i>{esc(e.last_info)}</i>\n🕒 <i>mis à jour {datetime.now():%H:%M:%S}</i>"
@@ -171,6 +173,8 @@ async def view_strategie(e: TradingEngine):
     text = f"🧭 <b>Choix de la stratégie</b>\n{SEP}\n"
     rows = []
     for key, (label, desc, _) in strategy.STRATEGIES.items():
+        if fiches.est_fiche(key):
+            continue
         on = key == settings.strategy
         res = [r["resultat"] for r in e.journal.rows if r.get("resultat") in ("win", "loss")
                and r.get("strategie") == key]
@@ -181,7 +185,26 @@ async def view_strategie(e: TradingEngine):
         rows.append([(("✅ " if on else "") + label, "s:" + key)])
     text += ("<i>Le choix vaut pour les prochains signaux et reste après un redémarrage. "
              "Seuls les trades faits depuis l'ajout de ce menu sont comptés.</i>")
-    return text, kb(*rows, [("⬅️ Menu", "v:menu")])
+    on = "✅ " if fiches.est_fiche(settings.strategy) else ""
+    return text, kb(*rows, [(f"{on}📄 Fiches du bureau ({len(fiches.CLES)}), sans cerveau", "v:fiches")],
+                    [("⬅️ Menu", "v:menu")])
+
+
+async def view_fiches(e: TradingEngine):
+    text = (f"📄 <b>Fiches du bureau</b>\n{SEP}\n<i>Le cerveau ne s'en occupe pas : la fiche décide, "
+            "mise de base. Aucune n'est prouvée gagnante.</i>\n\n")
+    buttons = []
+    for key in fiches.CLES:
+        on = "✅ " if key == settings.strategy else ""
+        name = strategy.STRATEGIES[key][0].removeprefix("📄 ")
+        res = [r["resultat"] for r in e.journal.rows if r.get("resultat") in ("win", "loss")
+               and r.get("strategie") == key]
+        text += (f"{on}<b>{esc(name)}</b>\nbougies {cerveau.label(strategy.TIMES[key]['timeframe'])} · "
+                 f"trade {fiches.duree(settings, key)}"
+                 + (f" · {len(res)} trades, {winrate(res.count('win'), len(res))}" if res else "") + "\n")
+        buttons.append((on + name, "s:" + key))
+    return text, kb(*[buttons[i:i + 2] for i in range(0, len(buttons), 2)],
+                    [("⬅️ Stratégies", "v:strategie"), ("🏠 Menu", "v:menu")])
 
 
 async def view_stats(e: TradingEngine):
@@ -216,7 +239,7 @@ async def view_marches(e: TradingEngine):
         if an:
             sig = {"call": "⬆", "put": "⬇"}.get(an["direction"], " ")
             reg = {"tendance": "T", "triple": "3", "niveaux": "N", "rebond": "N",
-                   "retrace": "N", "contact": "N"}.get(an.get("regime"), "R")
+                   "retrace": "N", "contact": "N", **dict.fromkeys(fiches.CLES, "F")}.get(an.get("regime"), "R")
             lines.append(f"{short(a)[:12]:<12}{p:>3} {an['rsi']:>4.0f} {an.get('adx', 0):>4.0f} "
                          f"{reg} {an['score']}{sig}{tag}")
         else:
@@ -284,6 +307,12 @@ async def view_appris(e: TradingEngine):
 
 async def view_cerveau(e: TradingEngine):
     c = settings
+    if fiches.est_fiche(c.strategy):
+        return (f"🧠 <b>Cerveau : non utilisé</b>\n{SEP}\n"
+                f"Stratégie choisie : <b>{esc(strategy.STRATEGIES[c.strategy][0])}</b>\n"
+                f"La fiche décide seule. Durée {fiches.duree(c, c.strategy)}, mise {c.stake:g}.\n\n"
+                "<i>Il reprend tout seul si tu reviens à une autre stratégie.</i>",
+                kb([("🧭 Stratégie", "v:strategie")], nav("v:cerveau")))
     be = cerveau.breakeven(c.min_payout)
     text = (f"🧠 <b>Cerveau : {'actif' if c.smart else 'arrêté'}</b>\n{SEP}\n"
             f"Il choisit la durée et la mise ({c.stake:g} à {c.max_stake:g}) de chaque trade auto.\n"
@@ -431,7 +460,7 @@ async def view_virtuel(e: TradingEngine):
 VIEWS = {
     "menu": view_menu, "stats": view_stats, "marches": view_marches,
     "positions": view_positions, "perf": view_perf, "appris": view_appris, "help": view_help,
-    "historique": view_historique, "virtuel": view_virtuel, "strategie": view_strategie,
+    "historique": view_historique, "virtuel": view_virtuel, "strategie": view_strategie, "fiches": view_fiches,
     "cerveau": view_cerveau,
 }
 
@@ -474,7 +503,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         toast = f"Stratégie : {strategy.STRATEGIES[name][0]}"
         if not e.set_strategy(name):
             toast += " (non gardée au redémarrage)"
-        name = "strategie"
+        name = "fiches" if fiches.est_fiche(name) else "strategie"
     if kind == "a":
         if name == "go":
             refusal = do_go(e)

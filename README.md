@@ -63,7 +63,7 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 | Commande | Action |
 |---|---|
 | `/go` / `/stop` | démarrer / arrêter le trading auto |
-| `/strategie` | choisir la stratégie (adaptative, retournement, tendance, triple confirmation, niveaux) |
+| `/strategie` | choisir la stratégie (adaptative, retournement, tendance, triple confirmation, niveaux, ou une des 26 fiches du bureau) |
 | `/cerveau on\|off` | mise et durée choisies par le bot, avec ses estimations |
 | `/status` | mode, solde, actif, indicateurs |
 | `/stats` | trades, taux de réussite, P&L du jour |
@@ -118,6 +118,7 @@ Bot arrêté, double-clic sur `tester_strategies.bat`, ou :
 ```powershell
 .venv\Scripts\python backtest.py                       # toutes les stratégies, 24 h, 10 marchés
 .venv\Scripts\python backtest.py niveaux --heures 48   # une seule stratégie
+.venv\Scripts\python backtest.py fiches              # les 26 fiches du bureau (non transmises au cerveau)
 .venv\Scripts\python backtest.py --avant 48            # une période plus ancienne
 .venv\Scripts\python backtest.py --hors-ligne          # bougies déjà téléchargées
 ```
@@ -131,6 +132,10 @@ Bot arrêté, double-clic sur `tester_strategies.bat`, ou :
 ## Stratégie et apprentissage
 
 - **Menu** (`/strategie`) : le choix est gardé dans `strategie.txt` après un redémarrage.
+- **Fiches du bureau** (`fiches.py`) : les 26 stratégies du dossier `Strategies_options_binaires`, numérotées comme les
+  fiches. Le cerveau ne s'en occupe pas : la fiche décide seule, avec sa durée et la mise de base. La durée reste limitée à
+  `DUREES` : une fiche prévue pour 3 min se joue en 1 min 30 tant que `DUREES` ne contient pas 180. Les limites de risque,
+  la pause après une perte et l'apprentissage des marchés et des heures restent actifs. Aucune n'est prouvée gagnante.
 - **Triple confirmation** : stratégie de la vidéo youtube.com/watch?v=2nR2bK5d-pM, bougies de 30 s, trade de 5 min.
   RSI 5, Alligator 4-3-2 et ZigZag 3-6-2 doivent aller dans le même sens. Réglages possibles dans `.env` :
   `VIDEO_RSI_LOW` (50), `VIDEO_RSI_HIGH` (70), `VIDEO_WINDOW` (5 bougies entre la première et la dernière confirmation).

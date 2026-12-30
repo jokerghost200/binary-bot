@@ -18,6 +18,7 @@ from typing import Awaitable, Callable, Dict, Optional
 from BinaryOptionsToolsV2.pocketoption import PocketOptionAsync
 
 import cerveau
+import fiches
 import prix
 import strategy
 from journal import Journal, deal_info
@@ -328,10 +329,11 @@ class TradingEngine:
             self.dead_notified = False
             return
         self.stale_cycles += 1
-        if self.stale_cycles < STALE_LIMIT or self._sending:
+        limit = max(STALE_LIMIT, 60 // self.cfg.timeframe)   # bougies courtes : au moins 1 min sans données
+        if self.stale_cycles < limit or self._sending:
             return                       # jamais de coupure pendant l'envoi d'un ordre
         ok = await self._reconnect()
-        self.stale_cycles = 0 if ok else STALE_LIMIT - 1     # échec : nouvel essai au prochain scan vide
+        self.stale_cycles = 0 if ok else limit - 1     # échec : nouvel essai au prochain scan vide
         if ok:
             await self.notify("🔄 <b>Connexion Pocket Option rétablie</b> automatiquement.")
         elif not self.dead_notified:
@@ -498,13 +500,17 @@ class TradingEngine:
             log.warning("Suivi virtuel %s : ticks d'entrée indisponibles (%s)", asset, type(e).__name__)
         self.shadow.apply_entry_ticks(asset, candle_time, entry_time, ticks)
 
+    def _need(self) -> int:
+        """Bougies nécessaires à la stratégie choisie."""
+        return max(WARMUP, fiches.BESOIN.get(self.cfg.strategy, 0))
+
     def _merge(self, asset: str, candles) -> bool:
         if not candles:
             return False
         c = dict(self.cache.get(asset) or {})
         for k in candles:
             c[int(k["time"])] = k
-        for t in sorted(c)[:-KEEP]:
+        for t in sorted(c)[:-max(KEEP, self._need() + 20)]:
             del c[t]
         self.cache[asset] = c
         return True
@@ -565,7 +571,8 @@ class TradingEngine:
         tf = self.cfg.timeframe
         t0 = time.time()
         candle_close = self._last_closed() + tf          # instant de clôture de la bougie
-        stale_after = candle_close + tf * self.cfg.max_signal_delay
+        # bougies de 5 s : la lecture des prix prend déjà 2 à 4 s, la moitié d'une bougie serait trop court
+        stale_after = candle_close + max(tf * self.cfg.max_signal_delay, min(4.0, tf * 0.85))
         deadline = candle_close + tf * 0.85              # au-delà on attend la bougie suivante
         try:
             await self._refresh_markets()
@@ -581,7 +588,7 @@ class TradingEngine:
         bad_hour = self.journal.blocked_hours().get(hour_key)
 
         tf_ = self.cfg.timeframe
-        warm = [a for a in self.markets if a in self.cache and len(self.cache[a]) >= WARMUP - 3
+        warm = [a for a in self.markets if a in self.cache and len(self.cache[a]) >= self._need() - 3
                 and max(self.cache[a]) >= expected - (REFRESH - 1) * tf_]
         cold = [a for a in self.markets if a not in warm]
         for a in cold:
@@ -635,7 +642,7 @@ class TradingEngine:
                     self.shadow.set_statut(a, expected, "tradé")
 
         # marchés déjà chargés d'abord (requêtes courtes), puis chargement des autres
-        tasks = self._fetch(warm, REFRESH, on_ready) + self._fetch(cold, WARMUP, on_ready)
+        tasks = self._fetch(warm, REFRESH, on_ready) + self._fetch(cold, self._need(), on_ready)
         if tasks:
             _, pending = await asyncio.wait(tasks, timeout=max(1.0, deadline - self.now()))
             if pending:
@@ -692,7 +699,7 @@ class TradingEngine:
             log.info("%s : payout %s%% < %s%%, signal ignoré", asset, payout, c.min_payout)
             return True
         stake, expiry, decision = self.next_stake(), c.expiry, None
-        if c.smart:
+        if fiches.cerveau_actif(c, an.get("strategie")):
             try:
                 balance = await asyncio.wait_for(self.client.balance(), 5)
             except Exception:
@@ -769,6 +776,8 @@ class TradingEngine:
                     mode = "📈 suivi de tendance" if direction == "call" else "📉 suivi de tendance"
                 elif an.get("regime") == "triple":
                     mode = "🎬 triple confirmation"
+                elif fiches.est_fiche(an.get("regime")):
+                    mode = html.escape(strategy.STRATEGIES[an["regime"]][0]) + " · sans cerveau"
                 elif an.get("regime") in strategy.NIVEAUX:
                     mode = "🧱 " + strategy.NIVEAUX[an["regime"]]
                 else:

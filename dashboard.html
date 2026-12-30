@@ -321,7 +321,7 @@ function render(s) {
   if (document.activeElement !== $("stake")) $("stake").value = L.stake;
   $("stake").max = L.max_stake;
   $("settings").innerHTML = [
-    ["Mise max", fmt(L.max_stake)], ["Payout minimum", L.min_payout + " %"], ["Score minimum", s.strategy === "triple" ? "3 / 3" : s.strategy === "niveaux" ? "—" : L.min_score + " / 7"],
+    ["Mise max", fmt(L.max_stake)], ["Payout minimum", L.min_payout + " %"], ["Score minimum", s.strategy === "triple" ? "3 / 3" : s.strategy === "niveaux" || L.rule ? "—" : L.min_score + " / 7"],
     ["Bougies", L.timeframe + " s"], ["Expiration", L.smart ? "auto" : L.expiry + " s"], ["Positions max", L.max_open],
   ].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
 
@@ -331,7 +331,7 @@ function render(s) {
     const st = m.blocked ? "🧠 écarté" : m.open ? "📍 position ouverte" : m.filtered ? "🚫 " + esc(m.filtered) : "";
     const tr = m.regime == null ? "—" : (m.regime === "tendance"
       ? (m.trend === "up" ? "📈 tendance ↑" : "📉 tendance ↓") 
-      : m.regime === "triple" ? "🎬 triple confirmation" : ["niveaux", "rebond", "retrace", "contact"].includes(m.regime) ? "🧱 " + m.regime : "↔ range") + ` (${fmt(m.adx, 0)})`
+      : m.regime === "triple" ? "🎬 triple confirmation" : /^f\d\d$/.test(m.regime) ? "📄 fiche " + m.regime.slice(1) : ["niveaux", "rebond", "retrace", "contact"].includes(m.regime) ? "🧱 " + m.regime : "↔ range") + ` (${fmt(m.adx, 0)})`
       + (m.htf ? " · fond " + ({up: "↗", down: "↘", flat: "→"}[m.htf] || "?") : "");
     return `<tr><td>${esc(m.asset)}</td><td class="num">${m.payout} %</td><td class="num">${m.rsi == null ? "—" : fmt(m.rsi, 1)}</td>
       <td class="num">${m.bb == null ? "—" : fmt(m.bb, 2)}</td><td>${tr}</td><td class="num">${m.score ?? "—"}</td><td>${sig}</td><td class="sub">${st}</td></tr>`;

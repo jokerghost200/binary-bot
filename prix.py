@@ -15,6 +15,7 @@ TZ_DEFAULT = 7200                      # fuseau du courtier, si la détection é
 TZ_CANDIDATES = (10800, 7200, 3600, 0)
 MARGIN = 60                            # on demande un peu après « maintenant »
 MAX_CLOCK = 600                        # erreur maximum mesurable de l'horloge du PC
+PAGE = 140                             # Pocket Option renvoie 150 bougies au plus par demande
 RECENT = 400                           # secondes de prix à la seconde au chargement
 
 
@@ -80,9 +81,12 @@ async def candles(client, asset: str, tf: int, count: int, now, tz: int) -> List
     short = count * tf <= RECENT
     jobs = [seconds(client, asset, (count + 1) * tf if short else max(RECENT, 4 * tf), now(), tz)]
     if not short:
-        jobs.append(_history(client, asset, tf, (count + 2) * tf + MARGIN, now() + MARGIN, tz))
+        end, left = now() + MARGIN, (count + 2) * tf + MARGIN
+        while left > 0:                    # une demande par page, avec 2 bougies en commun
+            jobs.append(_history(client, asset, tf, min(left, PAGE * tf), end, tz))
+            end, left = end - (PAGE - 2) * tf, left - (PAGE - 2) * tf
     got = await asyncio.gather(*jobs)
     t = now()
-    out = {k["time"]: k for k in (got[1] if len(got) > 1 else []) if k["time"] + tf <= t}
+    out = {k["time"]: k for page in got[1:] for k in page if k["time"] + tf <= t}
     out.update({k["time"]: k for k in build(got[0], tf, t)})     # les plus fraîches ont priorité
     return [out[x] for x in sorted(out)][-count:]

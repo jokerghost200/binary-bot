@@ -2,6 +2,7 @@
 
     .venv\\Scripts\\python backtest.py                        toutes les stratégies, 24 h, 10 marchés
     .venv\\Scripts\\python backtest.py niveaux --heures 48
+    .venv\\Scripts\\python backtest.py fiches               les fiches du bureau (non transmises au cerveau)
     .venv\\Scripts\\python backtest.py --avant 48             une période plus ancienne (finie il y a 48 h)
     .venv\\Scripts\\python backtest.py --hors-ligne           bougies déjà téléchargées, sans connexion
 
@@ -29,6 +30,7 @@ from datetime import datetime
 from statistics import NormalDist
 
 import cerveau
+import fiches
 import prix
 import strategy
 from config import Settings
@@ -37,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(HERE, "historique")
 WINDOW = 120                 # bougies vues par la stratégie, comme le bot (KEEP dans engine.py)
 HORIZONS = (60, 120, 180, 300)
-PAGE = {60: 4200, 30: 2100}  # secondes couvertes par une demande
+PAGE = {60: 4200, 30: 2100, 300: 21000, 15: 1050, 5: 350}  # secondes couvertes par une demande
 DEAD, TRIES = 8, 3          # échecs de suite = connexion morte ; nombre de connexions essayées
 MIN_N = 200                  # en dessous, aucun verdict
 
@@ -166,20 +168,21 @@ async def download(cfg, tfs: list, hours: float, before: float, count: int) -> t
 
 
 # ---------------------------------------------------------------- simulation
-def simulate(candles: list, analyze, cfg, tf: int) -> list:
+def simulate(candles: list, analyze, cfg, tf: int, window: int = WINDOW) -> list:
     """[(régime, durée, gagné)] pour un marché. Les égalités (mise rendue) sont ignorées."""
     out, busy = [], {}
     ahead = max(HORIZONS) // tf
-    for i in range(WINDOW, len(candles) - ahead + 1):
-        seen = candles[i - WINDOW:i]
+    horizons = [h for h in HORIZONS if h % tf == 0]      # bougies de 5 min : seulement 5 min
+    for i in range(window, len(candles) - ahead + 1):
+        seen = candles[i - window:i]
         # un trou dans les données fausserait les indicateurs ou la sortie
-        if candles[i + ahead - 1]["time"] - seen[0]["time"] != (WINDOW + ahead - 1) * tf:
+        if candles[i + ahead - 1]["time"] - seen[0]["time"] != (window + ahead - 1) * tf:
             continue
         an = analyze(seen, cfg)
         if not an or not an["direction"]:
             continue
         entry, t = candles[i]["open"], candles[i]["time"]
-        for h in HORIZONS:
+        for h in horizons:
             if t < busy.get(h, 0):               # position précédente encore ouverte
                 continue
             busy[h] = t + h
@@ -195,7 +198,8 @@ def worker(job: tuple) -> tuple:
     cfg.strategy, cfg.timeframe = key, tf
     candles = load(asset, tf)
     rows = [candles[t] for t in sorted(candles) if start <= t < end]
-    return key, len(rows), simulate(rows, strategy.STRATEGIES[key][2], cfg, tf)
+    return key, len(rows), simulate(rows, strategy.STRATEGIES[key][2], cfg, tf,
+                                    max(WINDOW, fiches.BESOIN.get(key, 0)))
 
 
 def verdict(w: int, n: int, be: float, tests: int) -> str:
@@ -241,6 +245,8 @@ def save_reference(results: list, cfg, start: float, end: float) -> list:
         pass
     new = {}
     for key, _, trades in results:
+        if fiches.est_fiche(key):            # le cerveau ne s'occupe pas des fiches
+            continue
         cas = new.setdefault(key, {})
         for regime, h, win in trades:
             cell = cas.setdefault(regime, {}).setdefault(str(h), [0, 0])
@@ -294,7 +300,9 @@ def main() -> None:
     ap.add_argument("--marches", type=int, default=10, help="nombre de marchés (10)")
     ap.add_argument("--hors-ligne", action="store_true", help="n'utiliser que les bougies déjà téléchargées")
     a = ap.parse_args()
-    keys = a.strategies or [k for k in strategy.STRATEGIES if k not in ("retournement", "tendance")]
+    keys = a.strategies or [k for k in strategy.STRATEGIES
+                            if k not in ("retournement", "tendance") and not fiches.est_fiche(k)]
+    keys = list(dict.fromkeys(x for k in keys for x in (fiches.CLES if k == "fiches" else [k])))
     bad = [k for k in keys if k not in strategy.STRATEGIES]
     if bad or a.heures <= 0 or a.avant < 0 or a.marches < 1:
         ap.error(f"stratégie inconnue : {', '.join(bad)}" if bad else "durée ou nombre de marchés invalide")
@@ -302,7 +310,7 @@ def main() -> None:
     tf_of = {k: strategy.TIMES.get(k, {}).get("timeframe", cfg.timeframe) for k in keys}
     tfs = sorted(set(tf_of.values()))
     if any(tf not in PAGE for tf in tfs):
-        ap.error("seules les bougies de 30 et 60 s sont prises en charge (TIMEFRAME)")
+        ap.error("bougies possibles : " + ", ".join(map(str, sorted(PAGE))) + " s (TIMEFRAME)")
     t0 = time.time()
     if os.name == "nt":                      # pas de veille automatique pendant le test
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
@@ -326,7 +334,8 @@ def main() -> None:
     if rows:
         show(rows, be, cfg.min_payout)
         done = save_reference(results, cfg, start, end)
-        print("Transmis au cerveau : " + ", ".join(done) if done else
+        print("Fiches : résultats non transmis au cerveau." if all(map(fiches.est_fiche, keys)) else
+              "Transmis au cerveau : " + ", ".join(done) if done else
               "Cerveau inchangé : il a déjà un test plus grand pour ces stratégies.")
     else:
         print("Aucun signal : pas assez de bougies pour cette période.")

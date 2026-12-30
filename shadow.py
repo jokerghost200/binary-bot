@@ -26,6 +26,9 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
+import fiches
+import strategy
+
 HORIZONS = (1, 2, 3, 5)          # minutes (bougies)
 SECONDS = (5, 15, 30, 90)          # secondes (ticks)
 # colonnes de résultat, dans l'ordre d'affichage : (clé CSV, libellé)
@@ -209,7 +212,8 @@ class Shadow:
         passe = self.stats(days, "regime", only="passe")
         for reg, label in (("range", "Range (retournement)"), ("tendance", "Tendance (suivi)"),
                            ("triple", "Triple confirmation"), ("rebond", "Niveaux : rebond"),
-                           ("retrace", "Niveaux : retracement"), ("contact", "Niveaux : contact")):
+                           ("retrace", "Niveaux : retracement"), ("contact", "Niveaux : contact"),
+                           *((k, strategy.STRATEGIES[k][0]) for k in fiches.CLES)):
             if reg in passe:
                 out.append({"label": label, "cells": passe[reg]})
         filt = self.stats(days, "regime", only="filtre")
