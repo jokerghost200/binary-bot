@@ -61,7 +61,7 @@ class Dashboard:
                 "signal": an.get("direction"), "blocked": a in blocked,
                 "open": a in e.open_trades,
             })
-        j = e.journal
+        j, b = e.journal, e.bilan()
         today = _date.today().isoformat()
         day = req.query.get("date") or today
         try:
@@ -76,6 +76,8 @@ class Dashboard:
             "strategies": [{"key": k, "label": lbl, "desc": desc}
                            for k, (lbl, desc, _) in strategy.STRATEGIES.items()],
             "running": e.running,
+            "obs": {"on": s.observation, "active": e.observing, "n": b["n"], "w": b["w"], "min": s.obs_min,
+                    "need": round(100 * b["exige"], 1)},
             "balance": await self._balance(),
             "last_info": e.last_info,
             "connected": e.stale_cycles < 3,
@@ -116,7 +118,18 @@ class Dashboard:
                 return web.json_response({"ok": False, "msg": refusal})
             e.running = True
             await e.notify("▶️ Trading auto ACTIVÉ depuis l'interface graphique")
-            return web.json_response({"ok": True, "msg": "Trading auto activé"})
+            return web.json_response({"ok": True, "msg": "Activé, mais en observation : aucun ordre"
+                                      if e.observing else "Trading auto activé"})
+        if name == "observation":
+            try:
+                on = (await req.json())["on"]
+                assert isinstance(on, bool)
+            except Exception:
+                return web.json_response({"ok": False, "msg": "Demande invalide"})
+            e.set_observation(on)
+            msg = "Observation activée" if on else "Observation coupée, trading auto arrêté"
+            await e.notify(f"👁 {msg} depuis l'interface graphique")
+            return web.json_response({"ok": True, "msg": msg})
         if name == "stop":
             e.running = False
             await e.notify("⏹ Trading auto ARRÊTÉ depuis l'interface graphique")

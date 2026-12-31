@@ -19,6 +19,7 @@ from BinaryOptionsToolsV2.pocketoption import PocketOptionAsync
 
 import cerveau
 import fiches
+import observation
 import prix
 import strategy
 from journal import Journal, deal_info
@@ -75,6 +76,8 @@ class TradingEngine:
         self.shadow.now = self.now
         self.price_gap: Dict[str, float] = {}          # actif -> dernier écart avec le courtier (%)
         self.last_decision = ""                        # dernière décision du cerveau
+        self._observed: Dict[str, float] = {}          # actif -> fin du trade simulé en cours
+        self._proven = False                           # la stratégie avait-elle l'accord au dernier scan ?
         self._load_strategy()
         self._ssid_warned = 0.0                        # dernière alerte « SSID non renouvelé »
         self.mg_level = 0                              # palier de martingale (0 = mise de base)
@@ -125,6 +128,60 @@ class TradingEngine:
         except OSError as e:
             log.error("Choix de stratégie non sauvegardé : %s", e)
             return False
+
+    # ---------- mode observation ----------
+    def bilan(self, key: Optional[str] = None, expiry: Optional[int] = None) -> dict:
+        """Résultats des signaux d'une stratégie, et droit de trader ou non (observation.py)."""
+        c = self.cfg
+        return observation.bilan(self.shadow.rows, key or c.strategy, expiry or c.expiry, c.min_payout, c.obs_min)
+
+    @property
+    def proven(self) -> bool:
+        """La stratégie choisie a-t-elle fait ses preuves à une durée qu'elle peut utiliser ?"""
+        c = self.cfg
+        return any(self.bilan(expiry=d)["ok"] for d in (c.durations if fiches.cerveau_actif(c) else (c.expiry,)))
+
+    @property
+    def observing(self) -> bool:
+        """Vrai quand les signaux sont suivis sans passer d'ordre."""
+        return self.cfg.observation and not self.proven
+
+    def set_observation(self, on: bool) -> None:
+        """Couper l'observation arrête aussi le trading auto : il faut redemander /go pour trader."""
+        if self.cfg.observation and not on:
+            self.running = False
+        self.cfg.observation = on
+        log.info("Mode observation : %s", "activé" if on else "coupé, trading auto arrêté")
+
+    def _observe(self, asset: str, an: dict) -> None:
+        """Suit le signal comme un vrai trade, sans ordre. Un seul à la fois par marché, comme en vrai."""
+        candle, now = an.get("candle_time"), self.now()
+        if candle is None:
+            return
+        if now < self._observed.get(asset, 0):
+            self.shadow.set_statut(asset, candle, "non pris")
+            return
+        entry = now + observation.DELAI_ORDRE
+        self._observed[asset] = entry + self.cfg.expiry
+        self.shadow.set_entry(asset, candle, entry - (candle + self.cfg.timeframe), "observé")
+        asyncio.create_task(self._shadow_entry(asset, candle, entry))
+        log.info("OBSERVÉ %s %s (aucun ordre)", an["direction"].upper(), asset)
+
+    async def _check_proven(self) -> None:
+        """Prévient quand la stratégie obtient ou perd le droit de trader."""
+        if not self.cfg.observation:
+            return
+        ok, before = self.proven, self._proven
+        self._proven = ok
+        if ok == before:
+            return
+        name = html.escape(strategy.STRATEGIES[self.cfg.strategy][0])
+        log.info("OBSERVATION %s : %s", self.cfg.strategy, "accord pour trader" if ok else "retour en observation")
+        await self.notify(
+            f"👁 <b>{name}</b> dépasse nettement le seuil sur ses signaux observés : elle peut trader"
+            + (" (trading auto actif)." if self.running else " après /go.")
+            + "\n<i>Ce n'est pas une garantie de gain. Détails : /observation</i>" if ok else
+            f"👁 <b>{name}</b> n'a pas ou plus l'accord : le bot observe, sans passer d'ordre.")
 
     @property
     def in_trade(self) -> bool:
@@ -609,6 +666,7 @@ class TradingEngine:
                 return
             an["candle_time"] = expected
             self.analysis[a] = an
+            observing = bool(an.get("raw_direction")) and self.observing
             # suivi virtuel : chaque signal est noté avec ce qu'il est devenu
             if an.get("raw_direction"):
                 price = float(self.cache[a][expected]["close"]) if expected in self.cache[a] else None
@@ -616,8 +674,9 @@ class TradingEngine:
                           else "marché écarté" if a in blocked
                           else "position déjà ouverte" if a in self.open_trades
                           else "heure écartée" if bad_hour is not None
-                          else "auto arrêté" if not self.running
+                          else "auto arrêté" if not self.running and not observing
                           else "trop tardif" if self.now() > stale_after
+                          else "observé" if observing
                           else "non pris")
                 if price is not None:
                     self.shadow.add(a, an, expected, price, statut, tf)
@@ -630,7 +689,9 @@ class TradingEngine:
             if bad_hour is not None:
                 log.info("Signal %s %s ignoré : %s écartée par l'apprentissage (%.0f%% de réussite)",
                          an["direction"].upper(), a, hour_key, bad_hour)
-            elif not self.running:
+            elif observing and self.now() <= stale_after:
+                self._observe(a, an)
+            elif not self.running and not observing:
                 log.info("Signal %s %s ignoré : trading auto arrêté (/go)", an["direction"].upper(), a)
             elif self.now() > stale_after:
                 late += 1
@@ -654,6 +715,7 @@ class TradingEngine:
                 self.shadow.resolve(self.cache, tf)
         except Exception:
             log.exception("Suivi virtuel : erreur")
+        await self._check_proven()
 
         loaded = sum(1 for a in self.markets if a in self.cache)
         self.last_info = (
@@ -718,6 +780,9 @@ class TradingEngine:
                 if stake > c.stake and self.risk.can_trade(
                         stake, sum(self.open_trades.values()), len(self.open_trades)):
                     stake = c.stake        # la grosse mise dépasserait une limite : mise de base
+        if c.observation and not self.bilan(an.get("strategie"), expiry)["ok"]:
+            self._observe(asset, an)       # accord à une autre durée que celle choisie, ou accord perdu
+            return True
         if not self.demo and self.price_gap and not self.prices_ok():
             log.warning("Signal %s ignoré : prix différents du courtier, pas d'argent réel", asset)
             return True

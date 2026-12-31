@@ -62,6 +62,9 @@ class Settings:
     min_edge: float = float(os.getenv("MIN_EDGE", "2"))
     # Résultats nécessaires (historique + suivi en direct) avant le premier trade d'un type de signal
     min_signals: int = int(os.getenv("MIN_SIGNALS", "200"))
+    # Mode observation : aucun ordre auto tant que la stratégie n'a pas fait ses preuves (observation.py)
+    observation: bool = _bool("OBSERVATION", True)
+    obs_min: int = int(os.getenv("OBS_SIGNAUX", "300"))     # signaux suivis avant tout accord
     kelly_fraction: float = float(os.getenv("KELLY_FRACTION", "0.25"))  # prudence de la mise
     # Écart maximum (%) entre le prix lu et le prix d'ouverture du courtier
     max_price_gap: float = float(os.getenv("MAX_PRICE_GAP", "0.05"))

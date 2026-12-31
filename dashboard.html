@@ -105,10 +105,12 @@
     <span class="spacer"></span>
     <button class="primary" id="btnGo">▶ Démarrer</button>
     <button class="danger" id="btnStop">⏹ Arrêter</button>
+    <button id="btnObs">👁 Observation</button>
     <button id="btnReset" title="Lever le verrou de pertes consécutives">↺ Lever le verrou</button>
   </header>
 
   <div class="warnbox" id="lockBox"></div>
+  <div class="warnbox" id="obsBox"></div>
 
   <div class="datebar">
     <label for="strat">🧭 Stratégie du bot :</label>
@@ -245,6 +247,7 @@ async function act(name, body) {
 }
 $("btnGo").onclick = () => act("go");
 $("btnStop").onclick = () => act("stop");
+$("btnObs").onclick = () => S && (!S.obs.on || confirm("Couper l'observation ? Le bot pourra trader une stratégie qui n'a rien prouvé (après Démarrer).")) && act("observation", {on: !S.obs.on});
 $("btnReset").onclick = () => act("reset");
 $("btnStake").onclick = () => act("stake", {stake: $("stake").value});
 $("strat").onchange = () => { const k = $("strat").value; $("strat").blur(); act("strategy", {strategy: k}); };
@@ -267,6 +270,13 @@ function render(s) {
   $("conn").textContent = s.connected ? "Pocket Option connecté" : "Pas de données marché";
   $("runDot").className = "dot " + (s.running ? "good" : "warning");
   $("run").textContent = s.running ? "Trading auto actif" : "Trading auto arrêté";
+  const o = s.obs, ob = $("obsBox");
+  $("btnObs").textContent = o.on ? "👁 Couper l'observation" : "👁 Activer l'observation";
+  ob.style.display = "block";
+  ob.textContent = !o.on ? "⚠ Observation coupée : les signaux sont tradés, même si la stratégie n'a rien prouvé."
+    : o.active ? `👁 Observation : aucun ordre automatique. ${o.n} signaux suivis (minimum ${o.min})` + (o.n ? `, ${fmt(100 * o.w / o.n, 1)} % gagnés` : "") + `. Il faut au moins ${fmt(o.need, 1)} % pour trader.`
+    : "👁 Cette stratégie a fait ses preuves en observation : elle peut trader.";
+  if (o.active) $("run").textContent = s.running ? "Observation (auto actif)" : "Observation";
   $("btnGo").disabled = s.running; $("btnStop").disabled = !s.running;
 
   const st = $("strat");

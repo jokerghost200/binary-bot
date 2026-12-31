@@ -63,8 +63,9 @@ performance par marché, et boutons Démarrer / Arrêter / Lever le verrou / cha
 | Commande | Action |
 |---|---|
 | `/go` / `/stop` | démarrer / arrêter le trading auto |
-| `/strategie` | choisir la stratégie (adaptative, retournement, tendance, triple confirmation, niveaux, ou une des 26 fiches du bureau) |
+| `/strategie` | choisir la stratégie (adaptative, retournement, tendance, triple confirmation, niveaux, ou une des 27 fiches du bureau) |
 | `/cerveau on\|off` | mise et durée choisies par le bot, avec ses estimations |
+| `/observation on\|off` | suivre les signaux sans passer d'ordre, et voir si la stratégie a fait ses preuves |
 | `/status` | mode, solde, actif, indicateurs |
 | `/stats` | trades, taux de réussite, P&L du jour |
 | `/jour 22/12` | gains et pertes d'une date précise (`/jour hier`, `/jour 22/12/2026`) |
@@ -118,7 +119,7 @@ Bot arrêté, double-clic sur `tester_strategies.bat`, ou :
 ```powershell
 .venv\Scripts\python backtest.py                       # toutes les stratégies, 24 h, 10 marchés
 .venv\Scripts\python backtest.py niveaux --heures 48   # une seule stratégie
-.venv\Scripts\python backtest.py fiches              # les 26 fiches du bureau (non transmises au cerveau)
+.venv\Scripts\python backtest.py fiches              # les 27 fiches du bureau (non transmises au cerveau)
 .venv\Scripts\python backtest.py --avant 48            # une période plus ancienne
 .venv\Scripts\python backtest.py --hors-ligne          # bougies déjà téléchargées
 ```
@@ -132,7 +133,7 @@ Bot arrêté, double-clic sur `tester_strategies.bat`, ou :
 ## Stratégie et apprentissage
 
 - **Menu** (`/strategie`) : le choix est gardé dans `strategie.txt` après un redémarrage.
-- **Fiches du bureau** (`fiches.py`) : les 26 stratégies du dossier `Strategies_options_binaires`, numérotées comme les
+- **Fiches du bureau** (`fiches.py`) : les 27 stratégies du dossier `Strategies_options_binaires`, numérotées comme les
   fiches. Le cerveau ne s'en occupe pas : la fiche décide seule, avec sa durée et la mise de base. La durée reste limitée à
   `DUREES` : une fiche prévue pour 3 min se joue en 1 min 30 tant que `DUREES` ne contient pas 180. Les limites de risque,
   la pause après une perte et l'apprentissage des marchés et des heures restent actifs. Aucune n'est prouvée gagnante.
@@ -163,6 +164,10 @@ Bot arrêté, double-clic sur `tester_strategies.bat`, ou :
 - **Suivi virtuel** (`shadow.py`) : chaque signal, tradé ou non, est suivi 5, 15, 30 s (ticks) et 1, 2, 3, 5 min après la
   clôture de sa bougie, sans argent engagé. Résultats dans `signals.csv`, `/virtuel` et l'interface : ils
   servent à choisir la meilleure durée de trade et à vérifier que les filtres écartent de mauvais signaux.
+- **Mode observation** (`observation.py`, actif à chaque démarrage) : aucun ordre automatique. Chaque signal est suivi avec
+  les vrais prix depuis l'instant où l'ordre serait parti. La stratégie ne peut trader que si elle a au moins
+  `OBS_SIGNAUX` résultats (300), une réussite nettement au-dessus du seuil (60,7 % à 300 signaux, 56,8 % à 1000) et
+  reste au-dessus du seuil dans chaque moitié. `/observation off` le coupe et arrête le trading auto.
 - **Apprentissage** : un marché avec ≥ `LEARN_MIN_TRADES` trades et moins de `LEARN_MIN_WINRATE` % de réussite
   n'est plus tradé. Supprimer `trades.csv` remet l'apprentissage à zéro.
 - **Apprentissage des heures** : une heure de la journée avec ≥ `LEARN_HOUR_MIN_TRADES` trades et moins de

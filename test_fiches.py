@@ -98,6 +98,19 @@ class Regles(unittest.TestCase):
         self.assertFalse(fiches.f22(k(100, 102), False))             # pas encore confirmée
         self.assertFalse(fiches.f22(k(100, 100, 101), False))        # pas dépassée
 
+    def test_alligator(self):
+        self.assertEqual(strategy.TIMES["f28"], {"timeframe": 5, "expiry": 5})
+        self.assertEqual(fiches.smma([1., 2., 3., 7.], 3), [2.0, 11 / 3])
+        v = [100 - i * .1 for i in range(100)] + [90 + i * .3 for i in range(40)]
+        hits = [i for i in range(60, len(v)) if fiches.f28(closes(v[:i + 1]), False)]
+        self.assertEqual(len(hits), 1)                       # un seul signal par croisement
+        self.assertGreater(hits[0], 101)                     # après le retournement, pas avant
+        # vérification indépendante des décalages : chaque ligne recalculée sans ses dernières bougies
+        n = hits[0] + 1
+        jaw, teeth, lips = (fiches.smma(v[:n - s], p)[-1] for p, s in ((12, 7), (7, 4), (4, 2)))
+        self.assertTrue(lips > teeth > jaw)
+        self.assertFalse(any(fiches.f28(closes(v[:i + 1]), True) for i in range(60, 100)))
+
     def test_indicateurs(self):
         up, down = closes([float(i) for i in range(1, 60)]), closes([float(60 - i) for i in range(59)])
         self.assertEqual((fiches.supertrend(up, 10, 1), fiches.supertrend(down, 10, 1)), (1, -1))

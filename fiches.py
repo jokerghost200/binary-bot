@@ -39,6 +39,14 @@ def atr(k: K, n: int) -> List[float]:
     return out
 
 
+def smma(v: List[float], n: int) -> List[float]:
+    """Moyenne lissée (celle de l'Alligator)."""
+    out = [sum(v[:n]) / n]
+    for x in v[n:]:
+        out.append((out[-1] * (n - 1) + x) / n)
+    return out
+
+
 def stoch(k: K, n: int = 14, smooth: int = 3, d: int = 3):
     raw = []
     for i in range(n, len(k.c) + 1):
@@ -348,6 +356,16 @@ def f27(k, put):
     return 1 <= age <= 3 and wr(0) > -50 and all(wr(j) <= -50 for j in range(1, age))
 
 
+def f28(k, put):
+    """Alligator 12-7-4 : lèvres > dents > mâchoires, ordre absent à la bougie d'avant, 3 lignes qui montent.
+    Choix : lignes standard de l'Alligator (moyenne lissée du prix médian), lues comme sur le graphique,
+    donc avec leur décalage : la valeur affichée sous la bougie actuelle date de 7, 4 ou 2 bougies."""
+    med = [(a + b) / 2 for a, b in zip(k.h, k.l)]
+    jaw, teeth, lips = (smma(med, n)[-2 - shift:][:2] for n, shift in ((12, 7), (7, 4), (4, 2)))
+    return (lips[1] > teeth[1] > jaw[1] and not lips[0] > teeth[0] > jaw[0]
+            and all(x[1] > x[0] for x in (jaw, teeth, lips)))
+
+
 # ---------------------------------------------------------------- liste
 # clé : (nom, règle courte, fonction, bougies en s, durée de la fiche en s, historique nécessaire)
 # Durée : 60 s quand la fiche n'en donne pas. Historique : assez pour que les moyennes se stabilisent.
@@ -378,6 +396,7 @@ _F = {
     "f25": ("Aroon + 2 Supertrend", "croisement Aroon, tendance SMA 200", f25, 60, 180, 220),
     "f26": ("Bougies + niveau + EMA 200", "avalement ou marteau sur un niveau, bougies 5 min", f26, 300, 600, 280),
     "f27": ("Williams %R + SAR", "3 premiers points du SAR, bougies 5 min", f27, 300, 600, 100),
+    "f28": ("Alligator 12-7-4 5 s", "les 3 lignes se croisent puis vont dans le même sens", f28, 5, 5, 120),
 }
 CLES = tuple(_F)
 BESOIN = {k: v[5] for k, v in _F.items()}

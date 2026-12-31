@@ -57,6 +57,7 @@ COMMANDS = [
     ("perf", "📈 Performance (historique CSV)"),
     ("jour", "📅 Gains/pertes d'une date : /jour 22/12"),
     ("historique", "🗓 Bilan jour par jour"),
+    ("observation", "👁 Observer sans trader : /observation on|off"),
     ("virtuel", "🔬 Suivi virtuel : quelle durée gagne"),
     ("appris", "🧠 Marchés et heures écartés"),
     ("stake", "💵 Changer la mise : /stake 2"),
@@ -128,6 +129,15 @@ def mg_line(e: TradingEngine) -> str:
             f"  ·  prochaine mise <b>{e.next_stake()}</b>")
 
 
+def obs_line(e: TradingEngine) -> str:
+    if not settings.observation:
+        return "👁 Observation : coupée, <b>les signaux sont tradés</b>"
+    b = e.bilan()
+    if e.proven:
+        return "👁 Observation : <b>accord donné</b>, cette stratégie peut trader"
+    return f"👁 <b>Observation : aucun ordre auto</b>  ·  {b['n']}/{settings.obs_min} signaux suivis"
+
+
 # ---------------------------------------------------------------- vues
 async def view_menu(e: TradingEngine):
     r, c = e.risk, settings
@@ -142,6 +152,7 @@ async def view_menu(e: TradingEngine):
     text = (
         f"🤖 <b>Bot Algo Trading</b>   {e.mode_label}\n{SEP}\n"
         f"Trading auto : {state}\n"
+        f"{obs_line(e)}\n"
         f"💰 Solde : <b>{bal}</b>\n"
         f"📊 Aujourd'hui : <b>{h['pnl']:+.2f}</b>  ·  {h['trades']} trades  ·  {winrate(h['wins'], decided)}\n"
         f"📍 Positions : <b>{len(e.open_trades)}/{c.max_open_trades}</b>\n"
@@ -161,7 +172,7 @@ async def view_menu(e: TradingEngine):
         [("📊 Stats", "v:stats"), ("🌍 Marchés", "v:marches")],
         [("📍 Positions", "v:positions"), ("📈 Perf", "v:perf")],
         [("📅 Par date", "v:historique"), ("🧠 Appris", "v:appris")],
-        [("🔬 Suivi virtuel", "v:virtuel")],
+        [("👁 Observation", "v:observation"), ("🔬 Suivi virtuel", "v:virtuel")],
         [("❓ Aide", "v:help")],
     ]
     if r.locked_reason and "journalière" not in r.locked_reason:
@@ -457,11 +468,37 @@ async def view_virtuel(e: TradingEngine):
     return text, kb(nav("v:virtuel"))
 
 
+async def view_observation(e: TradingEngine):
+    c = settings
+    b = e.bilan()
+    text = (f"👁 <b>Mode observation : {'actif' if c.observation else 'coupé'}</b>\n{SEP}\n"
+            f"Stratégie : <b>{esc(strategy.STRATEGIES[c.strategy][0])}</b>\n")
+    if not c.observation:
+        text += "⚠️ Les signaux sont tradés après /go, même si la stratégie n'a rien prouvé.\n"
+    elif e.proven:
+        text += "✅ Elle a fait ses preuves : elle peut trader après /go.\n"
+    else:
+        text += "Le bot suit ses signaux avec les vrais prix, <b>sans passer d'ordre</b>.\n"
+    lines = [f"{'durée':<9}{'suivis':>7}{'gagnés':>8}{'exigé':>7}"]
+    for d in c.durations:
+        x = e.bilan(expiry=d)
+        lines.append(f"{cerveau.label(d):<9}{x['n']:>7}{(f'{100 * x['w'] / x['n']:.1f}%' if x['n'] else '—'):>8}"
+                     f"{100 * x['exige']:>6.1f}%{' ✓' if x['ok'] else ''}{' ◀' if d == c.expiry else ''}")
+    text += (f"\n<pre>{esc(chr(10).join(lines))}</pre>\n"
+             f"<i>◀ durée de la stratégie. Pour trader, il faut au moins {c.obs_min} signaux et la réussite "
+             f"exigée, au-dessus de {100 * b['seuil']:.1f}% dans chaque moitié. Plus il y a de signaux, "
+             "moins l'exigence est haute. Résultat connu environ 6 min après chaque signal.\n"
+             "Les trades manuels /call et /put restent possibles. L'observation se réactive à chaque "
+             "démarrage du bot.</i>")
+    toggle = ("⚠️ Couper et arrêter le trading", "a:obs") if c.observation else ("👁 Activer l'observation", "a:obs")
+    return text, kb([toggle], nav("v:observation"))
+
+
 VIEWS = {
     "menu": view_menu, "stats": view_stats, "marches": view_marches,
     "positions": view_positions, "perf": view_perf, "appris": view_appris, "help": view_help,
     "historique": view_historique, "virtuel": view_virtuel, "strategie": view_strategie, "fiches": view_fiches,
-    "cerveau": view_cerveau,
+    "cerveau": view_cerveau, "observation": view_observation,
 }
 
 
@@ -507,7 +544,8 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if kind == "a":
         if name == "go":
             refusal = do_go(e)
-            toast = f"Impossible : {refusal}" if refusal else "▶️ Trading auto activé"
+            toast = (f"Impossible : {refusal}" if refusal else "▶️ Activé, mais en observation : aucun ordre"
+                     if e.observing else "▶️ Trading auto activé")
         elif name == "stop":
             e.running = False
             toast = "⏹ Trading auto arrêté"
@@ -517,6 +555,10 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if name == "smart":
             settings.smart = not settings.smart
             name = "cerveau"
+        elif name == "obs":
+            e.set_observation(not settings.observation)
+            toast = "👁 Observation activée" if settings.observation else "Observation coupée, trading arrêté"
+            name = "observation"
         else:
             name = "menu"
     if name not in VIEWS:
@@ -567,6 +609,13 @@ async def cmd_cerveau(update: Update, ctx):
     elif arg in ("off", "non", "0"):
         settings.smart = False
     await send_view(update, ctx, "cerveau")
+
+
+async def cmd_observation(update: Update, ctx):
+    arg = (ctx.args[0].lower() if ctx.args else "")
+    if arg in ("on", "oui", "1", "off", "non", "0"):
+        eng(ctx).set_observation(arg in ("on", "oui", "1"))
+    await send_view(update, ctx, "observation")
 
 
 async def cmd_stats(update: Update, ctx):
@@ -724,7 +773,7 @@ def main() -> None:
     )
     for name, fn in {
         "start": cmd_menu, "menu": cmd_menu, "help": cmd_help, "go": cmd_go, "stop": cmd_stop,
-        "status": cmd_status, "strategie": cmd_strategie, "cerveau": cmd_cerveau, "stats": cmd_stats, "stake": cmd_stake,
+        "status": cmd_status, "strategie": cmd_strategie, "cerveau": cmd_cerveau, "observation": cmd_observation, "stats": cmd_stats, "stake": cmd_stake,
         "asset": cmd_asset, "marches": cmd_marches, "positions": cmd_positions,
         "perf": cmd_perf, "appris": cmd_appris, "martingale": cmd_martingale,
         "jour": cmd_jour, "historique": cmd_historique,

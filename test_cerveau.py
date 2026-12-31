@@ -253,6 +253,7 @@ class Engine(unittest.IsolatedAsyncioTestCase):
         c.strategy, c.timeframe, c.expiry, c.smart, c.martingale = "adaptative", 60, 60, True, False
         c.stake, c.max_stake, c.max_price_gap, c.min_edge, c.min_signals = 1.0, 5.0, .05, -100.0, 0
         c.markets, c.durations = "tous", (60, 120, 180, 300)
+        c.observation = False                    # testé à part dans test_observation.py
         old = engine_mod.STRATEGY_FILE
         engine_mod.STRATEGY_FILE = os.path.join(d, "s.txt")
         self.addCleanup(setattr, engine_mod, "STRATEGY_FILE", old)

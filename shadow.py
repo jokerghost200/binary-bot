@@ -107,11 +107,11 @@ class Shadow:
             if pts[-1][0] >= p["detect"] + s:        # sinon ticks insuffisants : on laisse vide
                 p[f"s{s}"] = _res(entry, at(p["detect"] + s), p["sens"])
 
-    def set_entry(self, asset: str, candle_time: int, delay: float) -> None:
-        """L'ordre est passé : on attend ses mesures avant de clore le signal."""
+    def set_entry(self, asset: str, candle_time: int, delay: float, statut: str = "tradé") -> None:
+        """L'ordre est passé (ou simulé, statut « observé ») : on attend ses mesures avant de clore le signal."""
         for p in self.pending:
             if p["actif"] == asset and p["t"] == candle_time:
-                p["statut"] = "tradé"
+                p["statut"] = statut
                 p["delai"] = f"{delay:.1f}"
                 p["entry_done"] = False
 
@@ -227,7 +227,7 @@ class Shadow:
             cells = {lbl: (0, 0) for _, lbl in COLS}
             for h in HORIZONS:
                 v = [r.get(f"{prefix}{h}") for r in self.rows if r.get("date", "") >= since
-                     and all(r.get(f"{x}{h}") in ("win", "loss") for x in "re")]
+                     and r.get("statut") == "tradé" and all(r.get(f"{x}{h}") in ("win", "loss") for x in "re")]
                 cells[f"{h}min"] = (v.count("win"), len(v))
             if any(n for _, n in cells.values()):
                 out.append({"label": label, "cells": cells})
